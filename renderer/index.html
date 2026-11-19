@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="vi">
+<head>
+    <meta charset="utf-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Tách Âm</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main class="app">
+    <header class="top">
+        <div>
+            <h1>Tách Âm</h1>
+            <p class="sub">Lấy riêng lời nói, nhạc nền hoặc ASMR / SFX từ video và audio</p>
+        </div>
+        <span class="version" id="version"></span>
+    </header>
+
+    <section class="drop" id="drop" tabindex="0" role="button" aria-label="Chọn hoặc thả file video / audio">
+        <div class="drop-empty" id="dropEmpty">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0-4 4m4-4 4 4M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
+            <strong>Thả file video hoặc audio vào đây</strong>
+            <span>hoặc bấm để chọn file · MP4, MKV, MOV, MP3, WAV, FLAC, M4A…</span>
+        </div>
+        <div class="drop-file hidden" id="dropFile">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm12-2a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z"/></svg>
+            <div class="file-text">
+                <strong id="fileName"></strong>
+                <span id="fileMeta"></span>
+            </div>
+            <span class="change">Đổi file</span>
+        </div>
+    </section>
+
+    <section class="group">
+        <h2>Lấy thành phần</h2>
+        <div class="seg seg-3" id="componentSeg" role="radiogroup" aria-label="Thành phần">
+            <button type="button" role="radio" data-value="speech"><b>Lời nói</b><small>Giọng người</small></button>
+            <button type="button" role="radio" data-value="music"><b>Nhạc nền</b><small>Bài hát, nhạc phim</small></button>
+            <button type="button" role="radio" data-value="sfx"><b>ASMR / SFX</b><small>Tiếng động, hiệu ứng</small></button>
+        </div>
+    </section>
+
+    <section class="row2">
+        <div class="group">
+            <h2>Chế độ</h2>
+            <div class="seg" id="modeSeg" role="radiogroup" aria-label="Chế độ">
+                <button type="button" role="radio" data-value="standard">Chuẩn</button>
+                <button type="button" role="radio" data-value="fast">Nhanh</button>
+            </div>
+            <p class="hint" id="modeHint"></p>
+        </div>
+        <div class="group">
+            <h2>Định dạng</h2>
+            <div class="seg" id="formatSeg" role="radiogroup" aria-label="Định dạng">
+                <button type="button" role="radio" data-value="wav">WAV</button>
+                <button type="button" role="radio" data-value="flac">FLAC</button>
+                <button type="button" role="radio" data-value="m4a">M4A</button>
+            </div>
+            <p class="hint" id="formatHint"></p>
+        </div>
+    </section>
+
+    <section class="group options">
+        <label class="check">
+            <input type="checkbox" id="gpu">
+            <span>Dùng GPU (DirectML) nếu có — tự chuyển về CPU khi không dùng được</span>
+        </label>
+        <div class="outdir">
+            <span class="label">Lưu vào</span>
+            <span class="path" id="outDir" title=""></span>
+            <button type="button" class="link" id="pickOut">Đổi…</button>
+            <button type="button" class="link hidden" id="resetOut">Cùng thư mục file gốc</button>
+        </div>
+        <p class="hint" id="threadsHint"></p>
+    </section>
+
+    <section class="run">
+        <div class="status hidden" id="status">
+            <div class="status-line">
+                <span id="statusText"></span>
+                <span id="statusEta" class="muted"></span>
+            </div>
+            <div class="bar" id="bar"><div class="fill" id="fill"></div></div>
+        </div>
+        <div class="result hidden" id="result">
+            <div class="result-text">
+                <strong id="resultTitle"></strong>
+                <span id="resultMeta" class="muted"></span>
+            </div>
+            <button type="button" class="btn ghost" id="openFolder">Mở thư mục kết quả</button>
+        </div>
+        <div class="error hidden" id="error"></div>
+        <div class="actions">
+            <button type="button" class="btn primary" id="start" disabled>Bắt đầu tách</button>
+            <button type="button" class="btn danger hidden" id="cancel">Huỷ</button>
+        </div>
+    </section>
+
+    <footer class="foot">
+        <span id="cacheInfo" class="muted"></span>
+        <button type="button" class="link" id="clearCache">Xoá bộ nhớ đệm</button>
+    </footer>
+</main>
+<script src="app.js"></script>
+</body>
+</html>

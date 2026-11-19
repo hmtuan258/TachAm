@@ -1,0 +1,2 @@
+Copied from ClipForge utils/stem-separation (commit b6c0b25) by scripts/sync-from-clipforge.js.
+Do not edit these files directly: change scripts/clipforge-patches.js and re-run the sync.

@@ -1,0 +1,66 @@
+{
+  "name": "tach-am",
+  "productName": "TachAm",
+  "version": "1.0.0",
+  "description": "Tách lời nói, nhạc nền hoặc ASMR / SFX từ video và audio (Demucs DnR, ONNX Runtime).",
+  "main": "main.js",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test tests/*.test.js",
+    "bench": "node scripts/benchmark.js",
+    "sync": "node scripts/sync-from-clipforge.js",
+    "prepare:ffmpeg": "node scripts/prepare-ffmpeg.js",
+    "dist": "node scripts/check-resources.js && electron-builder --win --x64",
+    "dist:portable": "node scripts/check-resources.js && electron-builder --win portable --x64",
+    "dist:installer": "node scripts/check-resources.js && electron-builder --win nsis --x64"
+  },
+  "dependencies": {
+    "onnxruntime-node": "1.31.1"
+  },
+  "devDependencies": {
+    "electron": "40.4.0",
+    "electron-builder": "26.7.0"
+  },
+  "build": {
+    "appId": "com.antigravity.tacham",
+    "productName": "TachAm",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer/**/*",
+      "core/**/*",
+      "package.json",
+      "!node_modules/onnxruntime-node/bin/napi-v6/{darwin,linux}/**/*",
+      "!node_modules/onnxruntime-node/bin/napi-v6/win32/arm64/**/*"
+    ],
+    "asarUnpack": [
+      "node_modules/onnxruntime-node/**/*"
+    ],
+    "extraResources": [
+      { "from": "models", "to": "models", "filter": ["demucs-dnr-v1.onnx"] },
+      { "from": "resources/ffmpeg", "to": "ffmpeg", "filter": ["*.exe", "*.dll", "LICENSE*"] }
+    ],
+    "win": {
+      "target": [
+        { "target": "nsis", "arch": ["x64"] },
+        { "target": "portable", "arch": ["x64"] }
+      ]
+    },
+    "nsis": {
+      "artifactName": "TachAm-Setup-${version}.${ext}",
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "shortcutName": "Tách Âm",
+      "uninstallDisplayName": "Tách Âm"
+    },
+    "portable": {
+      "artifactName": "TachAm-${version}-portable.${ext}"
+    }
+  }
+}
