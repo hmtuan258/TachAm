@@ -11,6 +11,7 @@
     "bench": "node scripts/benchmark.js",
     "sync": "node scripts/sync-from-clipforge.js",
     "prepare:ffmpeg": "node scripts/prepare-ffmpeg.js",
+    "release:model": "node scripts/prepare-model-release.js",
     "dist": "node scripts/check-resources.js && electron-builder --win --x64",
     "dist:portable": "node scripts/check-resources.js && electron-builder --win portable --x64",
     "dist:installer": "node scripts/check-resources.js && electron-builder --win nsis --x64"
@@ -42,7 +43,6 @@
       "node_modules/onnxruntime-node/**/*"
     ],
     "extraResources": [
-      { "from": "models", "to": "models", "filter": ["demucs-dnr-v1.onnx"] },
       { "from": "resources/ffmpeg", "to": "ffmpeg", "filter": ["*.exe", "*.dll", "LICENSE*"] }
     ],
     "win": {

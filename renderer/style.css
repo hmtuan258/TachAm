@@ -124,3 +124,19 @@ h2 { margin: 0 0 8px; font-size: 12px; font-weight: 600; text-transform: upperca
 .btn.ghost { background: transparent; border-color: var(--line); flex: none; padding: 8px 14px; }
 
 .foot { display: flex; justify-content: space-between; font-size: 12px; padding-top: 4px; border-top: 1px solid var(--line); padding-top: 10px; }
+
+/* First run: model download */
+.app.needs-model > :not(.top):not(.setup) { display: none !important; }
+.setup {
+    background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 28px 26px;
+    display: flex; flex-direction: column; align-items: center; text-align: center; gap: 12px; box-shadow: var(--shadow);
+    margin-top: 24px;
+}
+.setup svg { width: 40px; height: 40px; fill: none; stroke: var(--accent); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.setup .setup-title { font-size: 18px; text-transform: none; letter-spacing: 0; color: var(--text); margin: 0; }
+.setup-text { margin: 0; color: var(--muted); max-width: 460px; }
+.setup-progress { width: 100%; text-align: left; }
+.setup .error { width: 100%; text-align: left; }
+.setup-actions { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; width: 100%; }
+.setup-actions .btn.primary { flex: 0 1 220px; }
+.setup .hint { max-width: 460px; }

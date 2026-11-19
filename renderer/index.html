@@ -17,6 +17,24 @@
         <span class="version" id="version"></span>
     </header>
 
+    <section class="setup hidden" id="setup" aria-live="polite">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M5 21h14"/></svg>
+        <h2 class="setup-title">Cần tải model tách âm</h2>
+        <p class="setup-text">Lần đầu dùng, Tách Âm cần tải model Demucs DnR (<span id="modelSize">khoảng 68 MB</span>).
+            Chỉ tải một lần; sau đó app chạy không cần mạng.</p>
+        <div class="setup-progress hidden" id="setupProgress">
+            <div class="status-line"><span id="setupStatus"></span><span id="setupEta" class="muted"></span></div>
+            <div class="bar"><div class="fill" id="setupFill"></div></div>
+        </div>
+        <div class="error hidden" id="setupError"></div>
+        <div class="setup-actions">
+            <button type="button" class="btn primary" id="modelDownload">Tải model</button>
+            <button type="button" class="btn danger hidden" id="modelCancel">Huỷ tải</button>
+            <button type="button" class="btn ghost" id="modelImport">Chọn file model có sẵn…</button>
+        </div>
+        <p class="hint">Không có mạng? Chép file <b>demucs-dnr-v1.onnx</b> (hoặc .onnx.gz) từ máy khác rồi bấm “Chọn file model có sẵn”.</p>
+    </section>
+
     <section class="drop" id="drop" tabindex="0" role="button" aria-label="Chọn hoặc thả file video / audio">
         <div class="drop-empty" id="dropEmpty">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0-4 4m4-4 4 4M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>

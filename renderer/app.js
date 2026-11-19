@@ -270,11 +270,75 @@ $('openFolder').addEventListener('click', () => {
     if (state.lastResult) api.showItem(state.lastResult.outputPath);
 });
 
+// ---- first run: download / import the model ----
+const setup = { busy: false };
+function showSetup(needed) {
+    document.querySelector('.app').classList.toggle('needs-model', needed);
+    $('setup').classList.toggle('hidden', !needed);
+}
+function setupBusy(busy) {
+    setup.busy = busy;
+    $('modelDownload').classList.toggle('hidden', busy);
+    $('modelCancel').classList.toggle('hidden', !busy);
+    $('modelCancel').disabled = false;
+    $('modelImport').disabled = busy;
+    $('setupProgress').classList.toggle('hidden', !busy);
+}
+function setupError(message) {
+    $('setupError').textContent = message || '';
+    $('setupError').classList.toggle('hidden', !message);
+}
+async function modelReady() {
+    await refreshCacheInfo();
+    showSetup(false);
+    render();
+}
+api.onModelProgress(({ received, total, seconds }) => {
+    const percent = total ? Math.min(100, (received / total) * 100) : 0;
+    $('setupFill').style.width = `${percent}%`;
+    const speed = seconds > 0.5 ? received / seconds : 0;
+    $('setupStatus').textContent = `Đang tải… ${fmtBytes(received)} / ${fmtBytes(total)} (${Math.round(percent)}%)`;
+    const left = speed > 0 && total > received ? (total - received) / speed : null;
+    $('setupEta').textContent = speed ? `${fmtBytes(speed)}/giây${left !== null ? ` · còn ${fmtElapsed(left).replace(/,\d+/, '')}` : ''}` : '';
+    if (received >= total) $('setupStatus').textContent = 'Đang kiểm tra model…';
+});
+$('modelDownload').addEventListener('click', async () => {
+    setupError('');
+    setupBusy(true);
+    $('setupFill').style.width = '0%';
+    $('setupStatus').textContent = 'Đang kết nối…';
+    $('setupEta').textContent = '';
+    const res = await api.downloadModel();
+    setupBusy(false);
+    if (res.ok) await modelReady();
+    else {
+        setupError(res.error);
+        $('modelDownload').textContent = 'Tải lại';
+    }
+});
+$('modelCancel').addEventListener('click', () => {
+    $('modelCancel').disabled = true;
+    api.cancelModelDownload();
+});
+$('modelImport').addEventListener('click', async () => {
+    setupError('');
+    $('modelImport').disabled = true;
+    $('modelDownload').disabled = true;
+    $('modelImport').textContent = 'Đang kiểm tra file…';
+    const res = await api.importModel();
+    $('modelImport').textContent = 'Chọn file model có sẵn…';
+    $('modelImport').disabled = false;
+    $('modelDownload').disabled = false;
+    if (res.ok) await modelReady();
+    else if (!res.canceled) setupError(res.error);
+});
+
 (async () => {
     await refreshCacheInfo();
     const info = state.info;
     $('version').textContent = info ? `v${info.version}` : '';
+    if (info) $('modelSize').textContent = `khoảng ${fmtBytes(info.modelDownloadSize)}`;
     if (info && !info.ffmpegOk) showError('Thiếu ffmpeg đi kèm ứng dụng — hãy cài lại.');
-    else if (info && !info.models.demucs) showError('Thiếu model Demucs DnR — hãy cài lại.');
+    showSetup(!!info && !info.models.demucs);
     render();
 })();

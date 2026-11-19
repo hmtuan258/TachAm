@@ -1,19 +1,12 @@
-// Fails the build early when the models or ffmpeg that get packed into the app are missing.
+// Fails the build early when ffmpeg (packed into the app) is missing. The model is not packed:
+// the app downloads it on first run (see core/model-store.js, npm run release:model).
 const fs = require('fs');
 const path = require('path');
 
 const root = path.join(__dirname, '..');
-const required = [
-    ['models/demucs-dnr-v1.onnx', 'npm run sync -- <ClipForge> --models'],
-    ['resources/ffmpeg/ffmpeg.exe', 'npm run prepare:ffmpeg -- <ffmpeg.exe>'],
-];
-const optional = [];
-let ok = true;
-for (const [file, fix] of required) {
-    if (!fs.existsSync(path.join(root, file))) { console.error(`Thiếu ${file} — chạy: ${fix}`); ok = false; }
+if (!fs.existsSync(path.join(root, 'resources/ffmpeg/ffmpeg.exe'))) {
+    console.error('Thiếu resources/ffmpeg/ffmpeg.exe — chạy: npm run prepare:ffmpeg -- <ffmpeg.exe>');
+    process.exit(1);
 }
-for (const [file, note] of optional) {
-    if (!fs.existsSync(path.join(root, file))) console.warn(`Không có ${file} (${note}).`);
-}
-if (!ok) process.exit(1);
-console.log('Tài nguyên đóng gói đầy đủ.');
+const { MODEL } = require('../core/model-store');
+console.log(`Tài nguyên đóng gói đầy đủ (model tải lần đầu từ ${MODEL.urls[0]}).`);

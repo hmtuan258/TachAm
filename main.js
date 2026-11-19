@@ -1,11 +1,15 @@
 // Electron main process: window, file dialogs, and one separation job at a time in a worker thread.
-const { app, BrowserWindow, dialog, ipcMain, shell, Menu } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, shell, Menu, net } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { Worker } = require('worker_threads');
 const { cpuCount, planThreads } = require('./core/threads');
 const { probeMedia } = require('./core/probe');
-const { resolveStemCacheDir, getStemCacheInfo, clearStemCache, STEM_ENGINE_DEFS } = require('./core/stem-separation');
+const { resolveStemCacheDir, getStemCacheInfo, clearStemCache } = require('./core/stem-separation');
+const { MODEL, findModel, downloadModel, importModel, friendlyModelError } = require('./core/model-store');
+
+// Tests run the app against a throwaway profile and a local model server.
+if (process.env.TACHAM_USER_DATA) app.setPath('userData', process.env.TACHAM_USER_DATA);
 
 const MEDIA_EXTENSIONS = ['mp4', 'mkv', 'mov', 'avi', 'webm', 'flv', 'wmv', 'm4v', 'ts', 'mts', 'mp3', 'wav', 'flac', 'm4a', 'aac', 'ogg', 'opus', 'wma', 'aiff', 'aif'];
 
@@ -13,7 +17,11 @@ const resourceRoot = () => (app.isPackaged ? process.resourcesPath : __dirname);
 const ffmpegPath = () => (app.isPackaged
     ? path.join(process.resourcesPath, 'ffmpeg', 'ffmpeg.exe')
     : path.join(__dirname, 'resources', 'ffmpeg', process.platform === 'win32' ? 'ffmpeg.exe' : 'ffmpeg'));
-const modelsDir = () => path.join(resourceRoot(), 'models');
+// The model is downloaded (or imported) into userData/models; a build that bundles it, or the
+// dev checkout, has it in <resources>/models.
+const userModelsDir = () => path.join(app.getPath('userData'), 'models');
+const modelPath = () => findModel([userModelsDir(), path.join(resourceRoot(), 'models')]);
+const modelsDir = () => { const found = modelPath(); return found ? path.dirname(found) : userModelsDir(); };
 const cacheDir = () => resolveStemCacheDir(app.getPath('temp'));
 
 let win = null;
@@ -50,7 +58,7 @@ function createWindow() {
 }
 
 ipcMain.handle('app:info', () => {
-    const models = { demucs: fs.existsSync(path.join(modelsDir(), STEM_ENGINE_DEFS.demucs.modelFileName)) };
+    const models = { demucs: !!modelPath() };
     return {
         version: app.getVersion(),
         cpus: cpuCount(),
@@ -58,6 +66,8 @@ ipcMain.handle('app:info', () => {
         threadsGpu: planThreads({ gpu: true }),
         gpuSupported: process.platform === 'win32',
         ffmpegOk: fs.existsSync(ffmpegPath()),
+        modelDownloadSize: MODEL.downloadSize,
+        modelSize: MODEL.size,
         models,
         cache: getStemCacheInfo(cacheDir()),
     };
@@ -157,8 +167,48 @@ ipcMain.handle('shell:openFolder', (_event, dirPath) => {
 });
 ipcMain.handle('cache:clear', () => clearStemCache(cacheDir()));
 
+// ---- model (first run) ----
+let modelDownload = null; // AbortController while downloading
+ipcMain.handle('model:download', async () => {
+    if (modelDownload) return { ok: false, error: 'Đang tải model.' };
+    modelDownload = new AbortController();
+    const startedAt = Date.now();
+    try {
+        const file = await downloadModel({
+            destDir: userModelsDir(),
+            urls: process.env.TACHAM_MODEL_URL ? [process.env.TACHAM_MODEL_URL] : undefined,
+            fetchImpl: (url, init) => net.fetch(url, init), // system proxy settings apply
+            signal: modelDownload.signal,
+            onProgress: (received, total) => send('model:progress', { received, total, seconds: (Date.now() - startedAt) / 1000 }),
+            log: (message) => console.log(message),
+        });
+        return { ok: true, path: file };
+    } catch (error) {
+        return { ok: false, error: friendlyModelError(error), cancelled: modelDownload.signal.aborted };
+    } finally {
+        modelDownload = null;
+    }
+});
+ipcMain.handle('model:cancel', () => {
+    if (modelDownload) modelDownload.abort();
+});
+ipcMain.handle('model:import', async () => {
+    const result = await dialog.showOpenDialog(win, {
+        title: 'Chọn file model demucs-dnr-v1.onnx',
+        properties: ['openFile'],
+        filters: [{ name: 'Model Tách Âm', extensions: ['onnx', 'gz'] }],
+    });
+    if (result.canceled) return { ok: false, canceled: true };
+    try {
+        return { ok: true, path: await importModel({ sourcePath: result.filePaths[0], destDir: userModelsDir() }) };
+    } catch (error) {
+        return { ok: false, error: friendlyModelError(error) };
+    }
+});
+
 app.whenReady().then(createWindow);
 app.on('window-all-closed', () => {
+    if (modelDownload) modelDownload.abort();
     if (job) {
         try { job.worker.postMessage('cancel'); } catch (_) { }
         job.worker.terminate().catch(() => {});

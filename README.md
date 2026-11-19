@@ -4,8 +4,10 @@
 **Lời nói**, **Nhạc nền** hoặc **ASMR / SFX**. Dùng lại nguyên pipeline tách âm của ClipForge
 (Demucs DnR chạy bằng ONNX Runtime, STFT/iSTFT song song bằng `worker_threads`).
 
-Máy dùng không cần cài Node, Python hay ffmpeg: model, ONNX Runtime (kèm DirectML) và
-ffmpeg đều nằm trong gói cài đặt. Mặc định chạy CPU; GPU (DirectML, mọi card DX12 — NVIDIA,
+Máy dùng không cần cài Node, Python hay ffmpeg: ONNX Runtime (kèm DirectML) và ffmpeg nằm trong
+gói cài đặt (~158 MB). Model Demucs DnR (~63 MB nén) **không** nằm trong bộ cài: lần chạy đầu, app
+tải nó từ GitHub Release (hoặc cho chọn file model có sẵn trên máy), kiểm tra SHA-256 rồi lưu vào
+`%APPDATA%TachAmmodels`. Mặc định chạy CPU; GPU (DirectML, mọi card DX12 — NVIDIA,
 AMD, Intel) là tuỳ chọn và tự chuyển về CPU khi không dùng được.
 
 ## Dùng
@@ -18,8 +20,8 @@ Mỗi file chỉ phải tách một lần: Demucs cho ra cả 3 thành phần v�
 (`%TEMP%\TachAmStemCache`, tối đa 7 ngày / 5 GB), nên đổi sang thành phần khác là xuất ngay.
 
 Cả hai chế độ đều dùng Demucs DnR và cho đủ 3 thành phần. **Chuẩn** cho các đoạn 8,7 giây chồng
-lên nhau 10% để chuyển mượt (như ClipForge); **Nhanh** cho các đoạn nối thẳng, bớt khoảng 10% số
-đoạn nhưng đôi khi nghe thấy chỗ nối. Mỗi chế độ có bộ nhớ đệm riêng.
+lên nhau 10% để chuyển mượt (như ClipForge); **Nhanh** chỉ chồng 2%, bớt khoảng 8% số đoạn, chất
+lượng gần như Chuẩn. Mỗi chế độ có bộ nhớ đệm riêng.
 
 ## Cấu trúc
 
@@ -30,10 +32,12 @@ core/job.js                  tách (hoặc lấy cache) -> xuất thành phần 
 core/job-worker.js           job trong worker_threads, huỷ được (kill ffmpeg + dừng giữa các đoạn)
 core/threads.js              chia luồng theo số lõi CPU
 core/components.js           thành phần -> engine / stem
+core/model-store.js           tải / nhập model lần đầu, kiểm tra SHA-256 (link GitHub Release ở đây)
 core/export.js, probe.js, run-command.js
 core/stem-separation/        COPY từ ClipForge (đừng sửa tay, xem dưới)
 cli.js                       chạy job từ dòng lệnh (test / benchmark)
-models/, resources/ffmpeg/   đóng gói vào app (không commit)
+models/                      model khi phát triển (không commit, không đóng gói)
+resources/ffmpeg/            ffmpeg đóng gói vào app (không commit)
 ```
 
 ## Chia luồng
@@ -75,8 +79,19 @@ npm start
 npm test
 node cli.js "video.mp4" --component music --format m4a
 npm run bench -- "video.mp4"            # CPU/GPU x Chuẩn/Nhanh
-npm run dist                            # dist/: bản cài đặt NSIS + bản portable
+npm run dist                            # dist/: bản cài đặt NSIS + bản portable (không kèm model)
+npm run release:model                   # dist/release/demucs-dnr-v1.onnx.gz để đưa lên GitHub Release
 ```
+
+### Đưa model lên GitHub Release
+
+1. `npm run release:model`: nén model và ghi kích thước / SHA-256 vào `core/model-store.js`.
+2. Tạo repo **công khai** `TachAm` trên GitHub, đúng owner ghi ở `GITHUB_OWNER` trong `core/model-store.js`.
+3. Releases → Draft a new release → tag `model-v1` → kéo `dist/release/demucs-dnr-v1.onnx.gz` vào Assets → Publish.
+4. App sẽ tải `https://github.com/<owner>/TachAm/releases/download/model-v1/demucs-dnr-v1.onnx.gz`.
+
+Đổi model sau này: chạy lại `release:model`, đưa lên tag mới (`model-v2`) và sửa link trong
+`core/model-store.js` — bản app cũ vẫn tải được model cũ.
 
 `core/stem-separation/` là bản copy từ ClipForge `utils/stem-separation/`. Thay đổi riêng của
 TachAm nằm trong `scripts/clipforge-patches.js`; `npm run sync` copy lại và áp lại các thay đổi
