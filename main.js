@@ -35,12 +35,13 @@ function send(channel, payload) {
 function createWindow() {
     Menu.setApplicationMenu(null);
     win = new BrowserWindow({
-        width: 760,
-        height: 840,
-        minWidth: 520,
+        width: 840,
+        height: 880,
+        minWidth: 540,
         minHeight: 640,
         title: 'Tách Âm',
-        backgroundColor: '#16181d',
+        frame: false,
+        backgroundColor: '#0c0e12',
         show: false,
         webPreferences: {
             preload: path.join(__dirname, 'preload.js'),
@@ -56,6 +57,20 @@ function createWindow() {
     win.webContents.on('will-navigate', (event) => event.preventDefault());
     win.on('closed', () => { win = null; });
 }
+
+ipcMain.handle('window:minimize', () => { if (win) win.minimize(); });
+ipcMain.handle('window:maximize', () => {
+    if (!win) return false;
+    if (win.isMaximized()) {
+        win.unmaximize();
+        return false;
+    } else {
+        win.maximize();
+        return true;
+    }
+});
+ipcMain.handle('window:close', () => { if (win) win.close(); });
+ipcMain.handle('window:isMaximized', () => Boolean(win && win.isMaximized()));
 
 ipcMain.handle('app:info', () => {
     const models = { demucs: !!modelPath() };

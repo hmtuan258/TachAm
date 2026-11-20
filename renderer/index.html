@@ -1,126 +1,1181 @@
 <!doctype html>
-<html lang="vi">
+<html lang="vi" class="dark">
+
 <head>
     <meta charset="utf-8">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:">
+    <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data:; media-src 'self' file: data: blob:;">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Tách Âm</title>
+    <title>Tách Âm - Resonance Audio Workstation</title>
+    <!-- Google Fonts: Space Grotesk, Geist, Inter, JetBrains Mono -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+        href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap"
+        rel="stylesheet">
     <link rel="stylesheet" href="style.css">
 </head>
+
 <body>
-<main class="app">
-    <header class="top">
-        <div>
-            <h1>Tách Âm</h1>
-            <p class="sub">Lấy riêng lời nói, nhạc nền hoặc ASMR / SFX từ video và audio</p>
-        </div>
-        <span class="version" id="version"></span>
-    </header>
-
-    <section class="setup hidden" id="setup" aria-live="polite">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0-4-4m4 4 4-4M5 21h14"/></svg>
-        <h2 class="setup-title">Cần tải model tách âm</h2>
-        <p class="setup-text">Lần đầu dùng, Tách Âm cần tải model Demucs DnR (<span id="modelSize">khoảng 68 MB</span>).
-            Chỉ tải một lần; sau đó app chạy không cần mạng.</p>
-        <div class="setup-progress hidden" id="setupProgress">
-            <div class="status-line"><span id="setupStatus"></span><span id="setupEta" class="muted"></span></div>
-            <div class="bar"><div class="fill" id="setupFill"></div></div>
-        </div>
-        <div class="error hidden" id="setupError"></div>
-        <div class="setup-actions">
-            <button type="button" class="btn primary" id="modelDownload">Tải model</button>
-            <button type="button" class="btn danger hidden" id="modelCancel">Huỷ tải</button>
-            <button type="button" class="btn ghost" id="modelImport">Chọn file model có sẵn…</button>
-        </div>
-        <p class="hint">Không có mạng? Chép file <b>demucs-dnr-v1.onnx</b> (hoặc .onnx.gz) từ máy khác rồi bấm “Chọn file model có sẵn”.</p>
-    </section>
-
-    <section class="drop" id="drop" tabindex="0" role="button" aria-label="Chọn hoặc thả file video / audio">
-        <div class="drop-empty" id="dropEmpty">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0-4 4m4-4 4 4M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3"/></svg>
-            <strong>Thả file video hoặc audio vào đây</strong>
-            <span>hoặc bấm để chọn file · MP4, MKV, MOV, MP3, WAV, FLAC, M4A…</span>
-        </div>
-        <div class="drop-file hidden" id="dropFile">
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 18V5l12-2v13M9 18a3 3 0 1 1-6 0 3 3 0 0 1 6 0Zm12-2a3 3 0 1 1-6 0 3 3 0 0 1 6 0Z"/></svg>
-            <div class="file-text">
-                <strong id="fileName"></strong>
-                <span id="fileMeta"></span>
+    <div class="app-window" data-purpose="desktop-app-window">
+        <!-- Window Titlebar / Header -->
+        <header class="app-header" data-purpose="window-titlebar">
+            <div class="header-left">
+                <div class="app-logo">
+                    <svg viewBox="0 0 24 24" fill="currentColor">
+                        <path
+                            d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z" />
+                    </svg>
+                </div>
+                <div class="app-title-group">
+                    <span class="app-title">Tách Âm</span>
+                    <span class="version-chip" id="version">v1.2.0 Pro</span>
+                    <span class="app-subtitle">AI Stem Audio Extractor</span>
+                </div>
             </div>
-            <span class="change">Đổi file</span>
-        </div>
-    </section>
-
-    <section class="group">
-        <h2>Lấy thành phần</h2>
-        <div class="seg seg-3" id="componentSeg" role="radiogroup" aria-label="Thành phần">
-            <button type="button" role="radio" data-value="speech"><b>Lời nói</b><small>Giọng người</small></button>
-            <button type="button" role="radio" data-value="music"><b>Nhạc nền</b><small>Bài hát, nhạc phim</small></button>
-            <button type="button" role="radio" data-value="sfx"><b>ASMR / SFX</b><small>Tiếng động, hiệu ứng</small></button>
-        </div>
-    </section>
-
-    <section class="row2">
-        <div class="group">
-            <h2>Chế độ</h2>
-            <div class="seg" id="modeSeg" role="radiogroup" aria-label="Chế độ">
-                <button type="button" role="radio" data-value="standard">Chuẩn</button>
-                <button type="button" role="radio" data-value="fast">Nhanh</button>
+            <div class="header-right">
+                <div class="status-indicator-chip" id="headerStatusChip">
+                    <span class="status-pulse-dot"></span>
+                    <span id="headerStatusText">Sẵn sàng xử lý</span>
+                </div>
+                <div class="window-controls">
+                    <button type="button" class="btn-win-ctrl" id="winMin" aria-label="Thu nhỏ" title="Thu nhỏ">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M19.5 12h-15" stroke-linecap="round" />
+                        </svg>
+                    </button>
+                    <button type="button" class="btn-win-ctrl" id="winMax" aria-label="Phóng to"
+                        title="Phóng to / Khôi phục">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <rect x="3" y="3" width="18" height="18" rx="2" />
+                        </svg>
+                    </button>
+                    <button type="button" class="btn-win-ctrl btn-close" id="winClose" aria-label="Đóng" title="Đóng">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M6 18L18 6M6 6l12 12" stroke-linecap="round" stroke-linejoin="round" />
+                        </svg>
+                    </button>
+                </div>
             </div>
-            <p class="hint" id="modeHint"></p>
-        </div>
-        <div class="group">
-            <h2>Định dạng</h2>
-            <div class="seg" id="formatSeg" role="radiogroup" aria-label="Định dạng">
-                <button type="button" role="radio" data-value="wav">WAV</button>
-                <button type="button" role="radio" data-value="flac">FLAC</button>
-                <button type="button" role="radio" data-value="m4a">M4A</button>
-            </div>
-            <p class="hint" id="formatHint"></p>
-        </div>
-    </section>
+        </header>
 
-    <section class="group options">
-        <label class="check">
-            <input type="checkbox" id="gpu">
-            <span>Dùng GPU (DirectML) nếu có — tự chuyển về CPU khi không dùng được</span>
-        </label>
-        <div class="outdir">
-            <span class="label">Lưu vào</span>
-            <span class="path" id="outDir" title=""></span>
-            <button type="button" class="link" id="pickOut">Đổi…</button>
-            <button type="button" class="link hidden" id="resetOut">Cùng thư mục file gốc</button>
-        </div>
-        <p class="hint" id="threadsHint"></p>
-    </section>
+        <!-- Main Scrollable Work Area -->
+        <main class="app-main">
+            <div class="main-content-container">
+                <!-- Workspace View: Source file, Stem selection, Settings, Progress -->
+                <div id="viewWorkspace" class="workspace-view">
+                    <!-- Hero Title Banner -->
+                    <div class="hero-banner">
+                        <div class="hero-text">
+                            <h1 class="hero-title">
+                                Tách Âm &amp; Phân Tách Giọng Nói
+                                <span class="ready-badge">
+                                    <span class="pulse-dot"></span>
+                                    Sẵn sàng xử lý
+                                </span>
+                            </h1>
+                            <p class="hero-sub">Tự động tách riêng lời thoại (Vocals), nhạc nền (Instrumental) và hiệu
+                                ứng âm thanh (ASMR/SFX) với độ chuẩn xác cao.</p>
+                        </div>
+                    </div>
 
-    <section class="run">
-        <div class="status hidden" id="status">
-            <div class="status-line">
-                <span id="statusText"></span>
-                <span id="statusEta" class="muted"></span>
-            </div>
-            <div class="bar" id="bar"><div class="fill" id="fill"></div></div>
-        </div>
-        <div class="result hidden" id="result">
-            <div class="result-text">
-                <strong id="resultTitle"></strong>
-                <span id="resultMeta" class="muted"></span>
-            </div>
-            <button type="button" class="btn ghost" id="openFolder">Mở thư mục kết quả</button>
-        </div>
-        <div class="error hidden" id="error"></div>
-        <div class="actions">
-            <button type="button" class="btn primary" id="start" disabled>Bắt đầu tách</button>
-            <button type="button" class="btn danger hidden" id="cancel">Huỷ</button>
-        </div>
-    </section>
+                    <!-- First-Run Model Setup (shown only when model is needed) -->
+                    <section class="setup hidden" id="setup" aria-live="polite">
+                        <div class="setup-icon-box">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                                <path
+                                    d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"
+                                    stroke-linecap="round" stroke-linejoin="round" />
+                            </svg>
+                        </div>
+                        <h2 class="setup-title">Cần tải model tách âm</h2>
+                        <p class="setup-text">Lần đầu dùng, Tách Âm cần tải model Demucs DnR (<span id="modelSize"
+                                class="font-mono">khoảng 68 MB</span>). Chỉ tải một lần; sau đó ứng dụng chạy hoàn toàn
+                            ngoại tuyến không cần mạng.</p>
+                        <div class="setup-progress hidden" id="setupProgress">
+                            <div class="status-line">
+                                <span id="setupStatus" class="font-mono"></span>
+                                <span id="setupEta" class="muted font-mono"></span>
+                            </div>
+                            <div class="setup-bar">
+                                <div class="fill" id="setupFill"></div>
+                            </div>
+                        </div>
+                        <div class="error-banner hidden" id="setupError"></div>
+                        <div class="setup-actions">
+                            <button type="button" class="btn btn-primary" id="modelDownload">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                                    class="btn-icon">
+                                    <path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"
+                                        stroke-linecap="round" stroke-linejoin="round" />
+                                </svg>
+                                Tải model
+                            </button>
+                            <button type="button" class="btn btn-danger hidden" id="modelCancel">Huỷ tải</button>
+                            <button type="button" class="btn btn-ghost" id="modelImport">Chọn file model có
+                                sẵn…</button>
+                        </div>
+                        <p class="setup-hint">Không có mạng? Chép file <b>demucs-dnr-v1.onnx</b> (hoặc .onnx.gz) từ máy
+                            khác rồi bấm “Chọn file model có sẵn”.</p>
+                    </section>
 
-    <footer class="foot">
-        <span id="cacheInfo" class="muted"></span>
-        <button type="button" class="link" id="clearCache">Xoá bộ nhớ đệm</button>
-    </footer>
-</main>
-<script src="app.js"></script>
+                    <!-- Source File Section: Dropzone & Loaded File Preview -->
+                    <section class="section-group" data-purpose="file-upload-section">
+                        <div class="section-label-row">
+                            <label class="section-label">FILE NGUỒN (VIDEO / AUDIO)</label>
+                        </div>
+
+                        <!-- Empty Dropzone -->
+                        <div class="dropzone" id="drop" tabindex="0" role="button"
+                            aria-label="Chọn hoặc thả file video / audio">
+                            <div class="drop-empty" id="dropEmpty">
+                                <div class="dropzone-icon-box">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                                        <path
+                                            d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"
+                                            stroke-linecap="round" stroke-linejoin="round" />
+                                    </svg>
+                                </div>
+                                <p class="drop-main-text">Thả file video hoặc audio vào đây</p>
+                                <p class="drop-sub-text">hoặc <span class="text-accent-cyan underline">bấm để duyệt tìm
+                                        file</span> trên máy tính</p>
+                                <div class="format-pills-row">
+                                    <span class="format-pill">MP4</span>
+                                    <span class="format-pill">MKV</span>
+                                    <span class="format-pill">MOV</span>
+                                    <span class="format-pill">MP3</span>
+                                    <span class="format-pill">WAV</span>
+                                    <span class="format-pill">FLAC</span>
+                                    <span class="format-pill">M4A</span>
+                                </div>
+                            </div>
+
+                            <!-- Active Selected File Preview Card -->
+                            <div class="drop-file-card hidden" id="dropFile" data-purpose="selected-file-preview">
+                                <div class="file-card-left">
+                                    <div class="file-icon-box" id="fileIconBox">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                            <path
+                                                d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"
+                                                stroke-linecap="round" stroke-linejoin="round" />
+                                        </svg>
+                                    </div>
+                                    <div class="file-info-group">
+                                        <div class="file-title-row">
+                                            <span class="file-name" id="fileName">podcast_talkshow_4k.mp4</span>
+                                            <span class="file-status-badge">Đã nạp file</span>
+                                        </div>
+                                        <p class="file-meta font-mono" id="fileMeta">
+                                            <span>Thời lượng: 12:45</span>
+                                            <span class="meta-dot">•</span>
+                                            <span>48 kHz / 24-bit</span>
+                                            <span class="meta-dot">•</span>
+                                            <span>240.5 MB</span>
+                                        </p>
+                                    </div>
+                                </div>
+                                <div class="file-card-actions">
+                                    <button type="button" class="btn-file-change" id="btnChangeFile">Đổi file</button>
+                                    <button type="button" class="btn-file-remove" id="btnRemoveFile"
+                                        aria-label="Xoá file" title="Bỏ file đã chọn">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                            <path d="M6 18L18 6M6 6l12 12" stroke-linecap="round"
+                                                stroke-linejoin="round" />
+                                        </svg>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </section>
+
+                    <!-- Multi-Stem Selection ("LẤY THÀNH PHẦN TÁCH") -->
+                    <section class="section-group" data-purpose="stem-selection-section">
+                        <div class="section-header-split">
+                            <div class="section-title-combo">
+                                <span class="section-label">LẤY THÀNH PHẦN TÁCH (MULTI-SELECT)</span>
+                                <span class="sub-badge-cyan" id="stemSelectionBadge">CHỌN 1, 2 HOẶC CẢ 3</span>
+                            </div>
+                            <button type="button" class="btn-quick-select" id="toggle-all-stems">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+                                    class="icon-check">
+                                    <polyline points="20 6 9 17 4 12" />
+                                </svg>
+                                <span>Chọn tất cả 3 Stem</span>
+                            </button>
+                        </div>
+
+                        <!-- Hidden radio group container for backward compatibility -->
+                        <div class="seg seg-3 hidden" id="componentSeg" role="radiogroup">
+                            <button type="button" role="radio" data-value="speech"><b>Lời nói</b></button>
+                            <button type="button" role="radio" data-value="music"><b>Nhạc nền</b></button>
+                            <button type="button" role="radio" data-value="sfx"><b>ASMR / SFX</b></button>
+                        </div>
+
+                        <!-- 3 Interactive Stem Cards Grid -->
+                        <div class="stem-grid" id="stem-cards-container">
+                            <!-- Stem 1: Vocals / Speech -->
+                            <div class="stem-card stem-speech active" data-stem="speech" tabindex="0" role="checkbox"
+                                aria-checked="true">
+                                <div class="stem-card-header">
+                                    <div class="stem-header-left">
+                                        <div class="stem-icon-box">
+                                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                                <path
+                                                    d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h4m-4-8a3 3 0 003-3V5a3 3 0 10-6 0v6a3 3 0 003 3z"
+                                                    stroke-linecap="round" stroke-linejoin="round" />
+                                            </svg>
+                                        </div>
+                                        <div class="stem-title-wrap">
+                                            <h3 class="stem-title">Lời nói</h3>
+                                            <span class="stem-tag">VOCALS</span>
+                                        </div>
+                                    </div>
+                                    <div class="stem-checkbox">✓</div>
+                                </div>
+                                <p class="stem-desc">Giọng người nói, phỏng vấn, ca sĩ hát chính &amp; bè</p>
+                            </div>
+
+                            <!-- Stem 2: Instrumental / Music -->
+                            <div class="stem-card stem-music active" data-stem="music" tabindex="0" role="checkbox"
+                                aria-checked="true">
+                                <div class="stem-card-header">
+                                    <div class="stem-header-left">
+                                        <div class="stem-icon-box">
+                                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                                <path
+                                                    d="M9 19V6l12-3v13M9 19c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zm12-3c0 1.105-1.343 2-3 2s-3-.895-3-2 1.343-2 3-2 3 .895 3 2zM9 10l12-3"
+                                                    stroke-linecap="round" stroke-linejoin="round" />
+                                            </svg>
+                                        </div>
+                                        <div class="stem-title-wrap">
+                                            <h3 class="stem-title">Nhạc nền</h3>
+                                            <span class="stem-tag">MUSIC</span>
+                                        </div>
+                                    </div>
+                                    <div class="stem-checkbox">✓</div>
+                                </div>
+                                <p class="stem-desc">Giai điệu, hòa âm nhạc cụ, beat &amp; bài hát đệm</p>
+                            </div>
+
+                            <!-- Stem 3: Foley / ASMR / SFX -->
+                            <div class="stem-card stem-sfx active" data-stem="sfx" tabindex="0" role="checkbox"
+                                aria-checked="true">
+                                <div class="stem-card-header">
+                                    <div class="stem-header-left">
+                                        <div class="stem-icon-box">
+                                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                                                <path d="M13 10V3L4 14h7v7l9-11h-7z" stroke-linecap="round"
+                                                    stroke-linejoin="round" />
+                                            </svg>
+                                        </div>
+                                        <div class="stem-title-wrap">
+                                            <h3 class="stem-title">ASMR / SFX</h3>
+                                            <span class="stem-tag">FOLEY</span>
+                                        </div>
+                                    </div>
+                                    <div class="stem-checkbox">✓</div>
+                                </div>
+                                <p class="stem-desc">Tiếng động môi trường, gõ bàn phím, thì thầm &amp; hiệu ứng</p>
+                            </div>
+                        </div>
+                    </section>
+
+                    <!-- Settings Row: Mode & Output Format -->
+                    <section class="settings-grid" data-purpose="mode-and-format-settings">
+                        <!-- Mode Setting Card -->
+                        <div class="setting-card">
+                            <div class="setting-card-header">
+                                <label class="section-label">CHẾ ĐỘ PHÂN TÍCH</label>
+                                <span class="setting-header-badge" id="modeOverlapBadge">Độ chồng lấp: 10%</span>
+                            </div>
+                            <div class="seg-buttons-grid seg-2" id="modeSeg" role="radiogroup"
+                                aria-label="Chế độ phân tích">
+                                <button type="button" role="radio" data-value="standard" class="seg-btn on"
+                                    aria-checked="true">
+                                    <span class="seg-btn-title">Chuẩn (Khuyên dùng)</span>
+                                    <span class="seg-btn-sub text-accent-cyan">Chất lượng cao nhất</span>
+                                </button>
+                                <button type="button" role="radio" data-value="fast" class="seg-btn"
+                                    aria-checked="false">
+                                    <span class="seg-btn-title">Nhanh (Draft)</span>
+                                    <span class="seg-btn-sub muted">Tốc độ x2.5 lần</span>
+                                </button>
+                            </div>
+                            <p class="setting-hint" id="modeHint">Các đoạn chồng 10% giúp chuyển mượt mà giữa các dải
+                                tần số — giữ trọn chi tiết âm mộc không bị méo tiếng.</p>
+                        </div>
+
+                        <!-- Format Setting Card -->
+                        <div class="setting-card">
+                            <div class="setting-card-header">
+                                <label class="section-label">ĐỊNH DẠNG XUẤT ÂM THANH</label>
+                                <span class="setting-header-badge font-mono" id="formatSpecBadge">24-bit PCM</span>
+                            </div>
+                            <div class="seg-buttons-grid seg-3" id="formatSeg" role="radiogroup"
+                                aria-label="Định dạng xuất">
+                                <button type="button" role="radio" data-value="wav" class="seg-btn on"
+                                    aria-checked="true">
+                                    <span class="seg-btn-title">WAV</span>
+                                    <span class="seg-btn-sub text-accent-cyan">Lossless</span>
+                                </button>
+                                <button type="button" role="radio" data-value="flac" class="seg-btn"
+                                    aria-checked="false">
+                                    <span class="seg-btn-title">FLAC</span>
+                                    <span class="seg-btn-sub muted">Nén sạch</span>
+                                </button>
+                                <button type="button" role="radio" data-value="m4a" class="seg-btn"
+                                    aria-checked="false">
+                                    <span class="seg-btn-title">M4A</span>
+                                    <span class="seg-btn-sub muted">320kbps</span>
+                                </button>
+                            </div>
+                            <p class="setting-hint" id="formatHint">WAV không nén 24-bit — tương thích tối đa Premiere,
+                                CapCut, DaVinci Resolve và FL Studio.</p>
+                        </div>
+                    </section>
+
+                    <!-- Hardware & Directory Routing Section -->
+                    <section class="hardware-card" data-purpose="hardware-and-output-path">
+                        <!-- GPU Acceleration Row -->
+                        <div class="hardware-top-row">
+                            <label class="checkbox-container">
+                                <input type="checkbox" id="gpu" checked>
+                                <span class="checkbox-label">
+                                    Dùng GPU Tăng Tốc (DirectML / NVIDIA CUDA)
+                                    <span class="checkbox-sub">— Tự động chuyển về CPU nếu thiếu VRAM</span>
+                                </span>
+                            </label>
+                            <div class="hardware-badge font-mono" id="threadsHint">
+                                <span class="hardware-status-dot"></span>
+                                <span id="hardwareChipText">DirectML / CUDA • Đa luồng CPU</span>
+                            </div>
+                        </div>
+
+                        <!-- Output Directory Row -->
+                        <div class="hardware-bottom-row font-mono">
+                            <div class="outdir-group">
+                                <span class="outdir-label">Lưu vào:</span>
+                                <span class="outdir-path" id="outDir"
+                                    title="">C:\Users\Studio\Desktop\Exports_Audio</span>
+                                <button type="button" class="btn-link" id="pickOut">Đổi…</button>
+                            </div>
+                            <label class="checkbox-container reset-out-container">
+                                <input type="checkbox" id="resetOutCheck">
+                                <span class="checkbox-label text-xs">Cùng thư mục file gốc</span>
+                            </label>
+                            <button type="button" class="btn-link hidden" id="resetOut">Cùng thư mục file gốc</button>
+                        </div>
+                    </section>
+
+                    <!-- Separation Live Progress & Waveform Visualizer Panel (shown when running or completed) -->
+                    <section class="progress-panel hidden" id="status" data-purpose="separation-progress-panel">
+                        <div class="panel-ambient-glow"></div>
+
+                        <!-- Progress Header -->
+                        <div class="progress-header">
+                            <div class="progress-header-left">
+                                <div class="processing-spinner-box">
+                                    <svg class="spin-icon" viewBox="0 0 24 24" fill="none">
+                                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor"
+                                            stroke-width="3.5"></circle>
+                                        <path d="M4 12a8 8 0 018-8v4a4 4 0 00-4 4H4z" fill="currentColor"></path>
+                                    </svg>
+                                </div>
+                                <div class="processing-title-group">
+                                    <div class="processing-title-row">
+                                        <h2 class="processing-title" id="statusTitle">Đang tiến hành tách âm</h2>
+                                        <span class="processing-phase-chip font-mono" id="statusPhaseBadge">PROCESSING •
+                                            BƯỚC 2/3</span>
+                                    </div>
+                                    <p class="processing-desc">
+                                        <span id="statusText">Đang xử lý dải tần số:</span>
+                                        <span class="font-mono text-slate-200"
+                                            id="statusTargetFile">podcast_talkshow_4k.mp4</span>
+                                    </p>
+                                </div>
+                            </div>
+                            <div class="progress-header-actions">
+                                <button type="button" class="btn-panel-action" id="btnPause">
+                                    <svg viewBox="0 0 24 24" fill="currentColor" class="action-icon text-accent-cyan">
+                                        <path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z" />
+                                    </svg>
+                                    <span>Tạm dừng</span>
+                                </button>
+                                <button type="button" class="btn-panel-danger" id="cancel">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                                        class="action-icon">
+                                        <path d="M6 18L18 6M6 6l12 12" stroke-linecap="round" stroke-linejoin="round" />
+                                    </svg>
+                                    <span>Hủy tách</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Overall Progress Bar & Percentage -->
+                        <div class="progress-bar-section">
+                            <div class="progress-bar-header">
+                                <span class="progress-label-left">
+                                    <span>Tiến độ tổng thể</span>
+                                    <span class="progress-frames-sub font-mono" id="progressFramesInfo">(Đang xử lý dải
+                                        phổ tần)</span>
+                                </span>
+                                <div class="progress-percent-group font-mono">
+                                    <span class="progress-percent-val" id="progressPercentVal">0%</span>
+                                    <span class="progress-percent-label">HOÀN TẤT</span>
+                                </div>
+                            </div>
+                            <div class="progress-track-wrapper" id="bar">
+                                <div class="progress-track-fill" id="fill" style="width: 0%;">
+                                    <div class="track-shimmer"></div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Dynamic Audio Waveform & FFT Visualizer -->
+                        <div class="waveform-container" data-purpose="audio-waveform-visualizer">
+                            <div class="waveform-header">
+                                <div class="waveform-header-left">
+                                    <span class="live-dot-ping">
+                                        <span class="ping-circle"></span>
+                                        <span class="core-circle"></span>
+                                    </span>
+                                    <span class="waveform-title">Phổ tín hiệu phân tách thời gian thực</span>
+                                    <span class="engine-badge font-mono">Demucs DnR Streaming</span>
+                                </div>
+                                <div class="waveform-metrics font-mono">
+                                    <span id="dspSampleRate">48 kHz / 24-bit PCM</span>
+                                    <span class="sep-dot">•</span>
+                                    <span>Dynamic Range: <strong class="text-accent-cyan" id="dspDynRange">-14
+                                            LUFS</strong></span>
+                                    <span class="sep-dot">•</span>
+                                    <span>Transients: <strong class="text-accent-secondary"
+                                            id="dspTransients">142</strong></span>
+                                </div>
+                            </div>
+
+                            <!-- Animated Waveform Viewport with Scanning Playhead -->
+                            <div class="waveform-viewport">
+                                <!-- Audio Analyzer Grid Lines -->
+                                <div class="analyzer-grid">
+                                    <div class="grid-line dashed"></div>
+                                    <div class="grid-line center-accent"></div>
+                                    <div class="grid-line dashed"></div>
+                                </div>
+
+                                <!-- Scanning Playhead Cursor -->
+                                <div class="playhead-cursor" id="playheadCursor" style="left: 68%;">
+                                    <div class="playhead-diamond"></div>
+                                </div>
+
+                                <!-- 40 Multi-Stem Frequency Bars -->
+                                <div class="waveform-bars-track" id="waveformBarsTrack">
+                                    <!-- Bars dynamically rendered or CSS animated -->
+                                    <div class="bar-col">
+                                        <div class="eq-bar bar-teal h-35 animate-eq-1" style="animation-delay: 0.1s;">
+                                        </div>
+                                    </div>
+                                    <div class="bar-col">
+                                        <div class="eq-bar bar-teal h-52 animate-eq-3" style="animation-delay: 0.3s;">
+                                        </div>
+                                    </div>
+                                    <div class="bar-col">
+                                        <div class="eq-bar bar-teal h-68 animate-eq-2" style="animation-delay: 0.2s;">
+                                        </div>
+                                    </div>
+                                    <div class="bar-col">
+                                        <div class="eq-bar bar-teal h-40 animate-eq-4" style="animation-delay: 0.4s;">
+                                        </div>
+                                    </div>
+                                    <div class="bar-col">
+                                        <div class="eq-bar bar-teal h-60 animate-eq-1" style="animation-delay: 0.15s;">
+                                        </div>
+                                    </div>
+
+                                    <div class="bar-col">
+                                        <div class="eq-bar bar-cyan h-82 animate-eq-3" style="animation-delay: 0.5s;">
+                                        </div>
+                                    </div>
+                                    <div class="bar-col">
+                                        <div class="eq-bar bar-cyan h-94 animate-eq-4" style="animation-delay: 0.25s;">
+                                        </div>
+                                    </div>
+                                    <div class="bar-col">
+                                        <div class="eq-bar bar-cyan h-70 animate-eq-2" style="animation-delay: 0.6s;">
+                                        </div>
+                                    </div>
+                                    <div class="bar-col">
+                                        <div class="eq-bar bar-cyan h-88 animate-eq-1" style="animation-delay: 0.1s;">
+                                        </div>
+                                    </div>
+                                    <div class="bar-col">
+                                        <div class="eq-bar bar-cyan h-64 animate-eq-3" style="animation-delay: 0.35s;">
+                                        </div>
+                                    </div>
+
+                                    <div class="bar-col">
+                                        <div class="eq-bar bar-gradient h-76 animate-eq-2"
+                                            style="animation-delay: 0.4s;"></div>
+                                    </div>
+                                    <div class="bar-col">
+                                        <div class="eq-bar bar-purple h-85 animate-eq-4" style="animation-delay: 0.2s;">
+                                        </div>
+                                    </div>
+                                    <div class="bar-col">
+                                        <div class="eq-bar bar-purple h-92 animate-eq-1"
+                                            style="animation-delay: 0.45s;"></div>
+                                    </div>
+                                    <div class="bar-col">
+                                        <div class="eq-bar bar-cyan h-78 animate-eq-3" style="animation-delay: 0.15s;">
+                                        </div>
+                                    </div>
+                                    <div class="bar-col">
+                                        <div class="eq-bar bar-cyan h-90 animate-eq-2" style="animation-delay: 0.3s;">
+                                        </div>
+                                    </div>
+
+                                    <div class="bar-col">
+                                        <div class="eq-bar bar-purple h-88 animate-eq-4" style="animation-delay: 0.5s;">
+                                        </div>
+                                    </div>
+                                    <div class="bar-col">
+                                        <div class="eq-bar bar-purple h-65 animate-eq-1"
+                                            style="animation-delay: 0.25s;"></div>
+                                    </div>
+                                    <div class="bar-col">
+                                        <div class="eq-bar bar-cyan h-72 animate-eq-3" style="animation-delay: 0.35s;">
+                                        </div>
+                                    </div>
+                                    <div class="bar-col">
+                                        <div class="eq-bar bar-purple h-84 animate-eq-2" style="animation-delay: 0.1s;">
+                                        </div>
+                                    </div>
+                                    <div class="bar-col">
+                                        <div class="eq-bar bar-cyan h-95 animate-eq-4" style="animation-delay: 0.4s;">
+                                        </div>
+                                    </div>
+
+                                    <div class="bar-col">
+                                        <div class="eq-bar bar-white h-98 animate-eq-1" style="animation-delay: 0.05s;">
+                                        </div>
+                                    </div>
+                                    <div class="bar-col">
+                                        <div class="eq-bar bar-cyan h-90 animate-eq-3" style="animation-delay: 0.2s;">
+                                        </div>
+                                    </div>
+                                    <div class="bar-col">
+                                        <div class="eq-bar bar-purple h-82 animate-eq-2" style="animation-delay: 0.3s;">
+                                        </div>
+                                    </div>
+                                    <div class="bar-col">
+                                        <div class="eq-bar bar-cyan h-74 animate-eq-4" style="animation-delay: 0.15s;">
+                                        </div>
+                                    </div>
+                                    <div class="bar-col">
+                                        <div class="eq-bar bar-purple h-60 animate-eq-1"
+                                            style="animation-delay: 0.45s;"></div>
+                                    </div>
+
+                                    <div class="bar-col">
+                                        <div class="eq-bar bar-purple h-70 animate-eq-3" style="animation-delay: 0.2s;">
+                                        </div>
+                                    </div>
+                                    <div class="bar-col">
+                                        <div class="eq-bar bar-purple h-55 animate-eq-2"
+                                            style="animation-delay: 0.35s;"></div>
+                                    </div>
+                                    <div class="bar-col">
+                                        <div class="eq-bar bar-cyan h-66 animate-eq-4" style="animation-delay: 0.1s;">
+                                        </div>
+                                    </div>
+                                    <div class="bar-col">
+                                        <div class="eq-bar bar-purple h-48 animate-eq-1" style="animation-delay: 0.4s;">
+                                        </div>
+                                    </div>
+                                    <div class="bar-col">
+                                        <div class="eq-bar bar-teal h-42 animate-eq-3" style="animation-delay: 0.25s;">
+                                        </div>
+                                    </div>
+                                    <div class="bar-col">
+                                        <div class="eq-bar bar-teal h-32 animate-eq-2" style="animation-delay: 0.5s;">
+                                        </div>
+                                    </div>
+                                    <div class="bar-col">
+                                        <div class="eq-bar bar-purple h-25 animate-eq-4"
+                                            style="animation-delay: 0.15s;"></div>
+                                    </div>
+                                    <div class="bar-col">
+                                        <div class="eq-bar bar-teal h-20 animate-eq-1" style="animation-delay: 0.3s;">
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Legend & FFT Window info -->
+                            <div class="waveform-footer font-mono">
+                                <div class="legend-row">
+                                    <span class="legend-item">
+                                        <span class="legend-color-dot dot-cyan"></span>
+                                        <span class="legend-text">Lời thoại (Vocals)</span>
+                                    </span>
+                                    <span class="legend-item">
+                                        <span class="legend-color-dot dot-purple"></span>
+                                        <span class="legend-text">ASMR / SFX</span>
+                                    </span>
+                                    <span class="legend-item">
+                                        <span class="legend-color-dot dot-teal"></span>
+                                        <span class="legend-text">Nhạc nền</span>
+                                    </span>
+                                </div>
+                                <div class="fft-spec-info">
+                                    FFT Window: 2048 • Overlap-Add 75%
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Stem Real-Time Progress Breakdown -->
+                        <div class="stem-progress-breakdown">
+                            <!-- Stem Breakdown 1: Vocals -->
+                            <div class="stem-subtrack-card" id="stemCardVocals">
+                                <div class="subtrack-header">
+                                    <span class="subtrack-title">
+                                        <span class="subtrack-status-dot dot-emerald" id="dotVocals"></span>
+                                        Lời thoại (Vocals)
+                                    </span>
+                                    <span class="subtrack-val font-mono" id="subtrackValVocals">100% ✓</span>
+                                </div>
+                                <div class="subtrack-bar">
+                                    <div class="subtrack-fill fill-emerald" id="subtrackFillVocals"
+                                        style="width: 100%;"></div>
+                                </div>
+                                <span class="subtrack-meta font-mono" id="subtrackMetaVocals">Đã lưu:
+                                    vocal_clean_24bit.wav</span>
+                            </div>
+
+                            <!-- Stem Breakdown 2: SFX -->
+                            <div class="stem-subtrack-card active" id="stemCardSfx">
+                                <div class="subtrack-header">
+                                    <span class="subtrack-title">
+                                        <span class="subtrack-status-dot dot-cyan pulse" id="dotSfx"></span>
+                                        ASMR / SFX (Foley)
+                                    </span>
+                                    <span class="subtrack-val font-mono text-accent-cyan" id="subtrackValSfx">68%
+                                        ⚡</span>
+                                </div>
+                                <div class="subtrack-bar">
+                                    <div class="subtrack-fill fill-cyan" id="subtrackFillSfx" style="width: 68%;"></div>
+                                </div>
+                                <span class="subtrack-meta font-mono text-accent-cyan" id="subtrackMetaSfx">Đang trích
+                                    xuất dải 8kHz - 16kHz</span>
+                            </div>
+
+                            <!-- Stem Breakdown 3: Music -->
+                            <div class="stem-subtrack-card muted-card" id="stemCardMusic">
+                                <div class="subtrack-header">
+                                    <span class="subtrack-title">
+                                        <span class="subtrack-status-dot dot-gray" id="dotMusic"></span>
+                                        Nhạc nền (Music)
+                                    </span>
+                                    <span class="subtrack-val font-mono muted" id="subtrackValMusic">Đang chờ...</span>
+                                </div>
+                                <div class="subtrack-bar">
+                                    <div class="subtrack-fill fill-gray" id="subtrackFillMusic" style="width: 0%;">
+                                    </div>
+                                </div>
+                                <span class="subtrack-meta font-mono muted" id="subtrackMetaMusic">Xếp hàng tiếp theo
+                                    (Ước tính 15s)</span>
+                            </div>
+                        </div>
+
+                        <!-- Live Performance Metrics & Quick Preferences -->
+                        <div class="live-metrics-footer font-mono">
+                            <div class="metrics-row">
+                                <div class="metric-item">
+                                    <span class="metric-label">Đã chạy:</span>
+                                    <span class="metric-val text-white font-semibold" id="metricElapsed">00:48</span>
+                                </div>
+                                <span class="sep-dot">•</span>
+                                <div class="metric-item">
+                                    <span class="metric-label">Ước tính còn lại:</span>
+                                    <span class="metric-val text-accent-cyan font-semibold" id="statusEta">00:24</span>
+                                </div>
+                                <span class="sep-dot">•</span>
+                                <div class="metric-item">
+                                    <span class="metric-label">Tốc độ:</span>
+                                    <span class="metric-val text-emerald-400 font-semibold" id="metricSpeed">18.5x
+                                        Real-time</span>
+                                </div>
+                            </div>
+                            <label class="checkbox-container auto-open-toggle">
+                                <input type="checkbox" id="autoOpenFolder" checked>
+                                <span class="checkbox-label text-xs font-sans">Tự động mở thư mục khi xong</span>
+                            </label>
+                        </div>
+                    </section>
+
+                    <!-- Completed Result Card -->
+                    <section class="result-card hidden" id="result">
+                        <div class="result-icon-box">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                                <polyline points="20 6 9 17 4 12" />
+                            </svg>
+                        </div>
+                        <div class="result-info">
+                            <strong class="result-title" id="resultTitle"></strong>
+                            <span class="result-meta font-mono" id="resultMeta"></span>
+                        </div>
+                        <button type="button" class="btn btn-ghost" id="openFolder">Mở thư mục kết quả</button>
+                    </section>
+
+                    <!-- Error Notification Banner -->
+                    <div class="error-banner hidden" id="error"></div>
+
+                    <!-- Prominent Primary Action CTA Button -->
+                    <section class="cta-section" data-purpose="primary-action-section">
+                        <button type="button" class="btn-primary-cta" id="start" disabled>
+                            <div class="btn-cta-glow"></div>
+                            <svg class="cta-play-icon" viewBox="0 0 24 24" fill="currentColor">
+                                <path d="M8 5.14v14l11-7-11-7z" />
+                            </svg>
+                            <span class="cta-label" id="cta-label">BẮT ĐẦU TÁCH ÂM (3 LUỒNG ĐÃ CHỌN)</span>
+                            <svg class="cta-arrow-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                                stroke-width="2.5">
+                                <path d="M13 7l5 5m0 0l-5 5m5-5H6" stroke-linecap="round" stroke-linejoin="round" />
+                            </svg>
+                        </button>
+                    </section>
+                </div><!-- END #viewWorkspace -->
+
+                <!-- Completion Dashboard View (shown when separation is complete) -->
+                <div id="viewCompletion" class="completion-view hidden" data-purpose="completion-report-dashboard">
+                    <!-- Top Completion Header Card -->
+                    <div class="comp-header-card">
+                        <div class="comp-header-ambient"></div>
+                        <div class="comp-header-left">
+                            <div class="comp-check-icon">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8">
+                                    <polyline points="20 6 9 17 4 12" />
+                                </svg>
+                            </div>
+                            <div class="comp-header-info">
+                                <div class="comp-title-row">
+                                    <h2 class="comp-title">Tách Âm Hoàn Tất!</h2>
+                                    <span class="comp-success-badge font-mono">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+                                            class="badge-icon">
+                                            <polyline points="20 6 9 17 4 12" />
+                                        </svg>
+                                        100% THÀNH CÔNG
+                                    </span>
+                                </div>
+                                <p class="comp-subtitle">
+                                    Đã trích xuất <span id="repStemCount" class="font-mono font-medium text-white">3
+                                        luồng</span> âm thanh độc lập từ <span id="repFileName"
+                                        class="rep-filename font-mono text-accent-cyan">podcast_talkshow_4k.mp4</span>
+                                    <span class="meta-dot">•</span> Thời gian: <span id="repTime"
+                                        class="font-mono text-white">01:12</span>
+                                    <span class="meta-dot">•</span> Tốc độ: <span id="repSpeed"
+                                        class="font-mono text-emerald-400">18.5x Realtime</span>
+                                </p>
+                            </div>
+                        </div>
+                        <div class="comp-header-actions">
+                            <button type="button" class="btn-comp-action" id="btnNewJob" title="Tách tệp tiếp theo">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                                    class="action-icon">
+                                    <path
+                                        d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
+                                        stroke-linecap="round" stroke-linejoin="round" />
+                                </svg>
+                                <span>Tách Tệp Khác</span>
+                            </button>
+                            <button type="button" class="btn-comp-primary" id="btnOpenSaveDir" title="Mở thư mục lưu">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                                    class="action-icon">
+                                    <path
+                                        d="M5 19a2 2 0 01-2-2V7a2 2 0 012-2h4l2 2h6a2 2 0 012 2v1M5 19h14a2 2 0 002-2v-5a2 2 0 00-2-2H9a2 2 0 00-2 2v5a2 2 0 01-2 2z"
+                                        stroke-linecap="round" stroke-linejoin="round" />
+                                </svg>
+                                <span>Mở Thư Mục Lưu</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Quick DAW Integration Banner -->
+                    <div class="daw-banner">
+                        <div class="daw-banner-left">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                                class="daw-icon">
+                                <path d="M12 2v20M2 12h20M8 5l4-3 4 3M8 19l4 3 4-3M5 8l-3 4 3 4M19 8l3 4-3 4"
+                                    stroke-linecap="round" stroke-linejoin="round" />
+                            </svg>
+                            <span class="daw-label">Sẵn sàng kéo thả trực tiếp các Stem vào:</span>
+                            <span class="daw-pill">Adobe Premiere Pro</span>
+                            <span class="daw-pill">CapCut</span>
+                            <span class="daw-pill">FL Studio</span>
+                            <span class="daw-pill">DaVinci Resolve</span>
+                        </div>
+                        <div class="daw-banner-right font-mono">
+                            <span class="daw-pulse-dot"></span>
+                            <span>32-bit Float Internal Buffer</span>
+                        </div>
+                    </div>
+
+                    <!-- Master Sync Transport Bar -->
+                    <div class="master-transport-bar">
+                        <div class="transport-top-row">
+                            <div class="transport-left">
+                                <button type="button" class="btn-master-play" id="masterPlayBtn"
+                                    title="Phát đồng bộ tất cả các stem">
+                                    <svg viewBox="0 0 24 24" fill="currentColor" class="master-play-icon"
+                                        id="masterPlayIcon">
+                                        <path d="M8 5v14l11-7z" />
+                                    </svg>
+                                </button>
+                                <div class="transport-title-wrap">
+                                    <div class="transport-title-line">
+                                        <span class="transport-title">ĐỒNG BỘ MASTER TIMELINE</span>
+                                        <span class="track-badge font-mono" id="masterTrackBadge">3 TRACKS</span>
+                                    </div>
+                                    <div class="transport-time-line font-mono">
+                                        <span class="current-time font-bold" id="masterCurrentTime">00:00.00</span>
+                                        <span class="time-sep">/</span>
+                                        <span class="total-time muted" id="masterTotalTime">12:45.00</span>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="transport-right">
+                                <button type="button" class="btn-transport-tool" id="btnLoopToggle"
+                                    title="Vòng lặp đoạn A-B" data-active="false">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                                        class="tool-icon">
+                                        <path
+                                            d="M17 1l4 4-4 4M3 11V9a4 4 0 014-4h14M7 23l-4-4 4-4M21 13v2a4 4 0 01-4 4H3"
+                                            stroke-linecap="round" stroke-linejoin="round" />
+                                    </svg>
+                                    <span>Lặp [A-B]</span>
+                                </button>
+                                <div class="transport-sep"></div>
+                                <label class="raw-ab-label" title="Chuyển đổi giữa bản gốc và các stem">
+                                    <span>Bản Gốc (Raw A/B)</span>
+                                    <div class="switch-wrap">
+                                        <input type="checkbox" id="rawAbToggle" class="sr-only">
+                                        <div class="switch-slider"></div>
+                                    </div>
+                                    <span class="ab-tag font-mono" id="abStateLabel">STEMS</span>
+                                </label>
+                            </div>
+                        </div>
+                        <!-- Master Scrubber Track -->
+                        <div class="master-scrubber-track" id="masterScrubber" role="slider"
+                            aria-label="Timeline Scrubber" tabindex="0">
+                            <div class="master-scrub-fill" id="masterScrubFill" style="width: 0%;"></div>
+                            <div class="master-scrub-handle" id="masterScrubHandle" style="left: 0%;"></div>
+                        </div>
+                    </div>
+
+                    <!-- Stem Audio Player Cards Container -->
+                    <div class="comp-stems-container" id="compStemsContainer">
+                        <!-- Stem 1: Dialogue / Vocals -->
+                        <div class="comp-stem-card stem-speech" id="compStemCard-speech" data-stem="speech">
+                            <div class="stem-card-top">
+                                <div class="stem-top-left">
+                                    <button type="button" class="stem-single-play-btn" data-stem="speech"
+                                        title="Nghe riêng luồng Vocals">
+                                        <svg viewBox="0 0 24 24" fill="currentColor" class="stem-icon-play">
+                                            <path d="M8 5v14l11-7z" />
+                                        </svg>
+                                    </button>
+                                    <div class="stem-meta-group">
+                                        <div class="stem-title-line">
+                                            <span class="stem-color-dot dot-cyan"></span>
+                                            <span class="stem-name">Lời nói (Vocals / Dialogue)</span>
+                                            <span class="stem-number-badge font-mono">Stem #1</span>
+                                        </div>
+                                        <p class="stem-sub-meta font-mono" id="stemMeta-speech">Vocal Isolation • 48 kHz
+                                            / 24-bit WAV • 84.2 MB • Demucs v4 HT</p>
+                                    </div>
+                                </div>
+                                <div class="stem-controls-group">
+                                    <div class="solo-mute-wrap">
+                                        <button type="button" class="btn-solo" data-stem="speech"
+                                            title="Solo">S</button>
+                                        <button type="button" class="btn-mute" data-stem="speech"
+                                            title="Mute">M</button>
+                                    </div>
+                                    <div class="fader-wrap">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                                            class="fader-icon">
+                                            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                                            <path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07">
+                                            </path>
+                                        </svg>
+                                        <input type="range" class="fader-slider fader-cyan" min="-60" max="6" value="0"
+                                            step="0.5" data-stem="speech">
+                                        <span class="fader-db-label font-mono" id="faderDb-speech">0 dB</span>
+                                    </div>
+                                    <button type="button" class="btn-export-stem" data-stem="speech"
+                                        title="Lưu hoặc mở file này">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                                            class="tool-icon">
+                                            <path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"
+                                                stroke-linecap="round" stroke-linejoin="round" />
+                                        </svg>
+                                        <span>Xuất Stem</span>
+                                    </button>
+                                </div>
+                            </div>
+                            <div class="stem-waveform-box" data-stem="speech">
+                                <svg class="waveform-svg svg-vocals" viewBox="0 0 800 60" preserveAspectRatio="none">
+                                    <path
+                                        d="M0 30 Q 15 5, 30 30 T 60 30 T 90 12 T 120 48 T 150 20 T 180 35 T 210 5 T 240 55 T 270 15 T 300 38 T 330 25 T 360 30 T 390 8 T 420 50 T 450 18 T 480 30 T 510 12 T 540 45 T 570 28 T 600 30 T 630 6 T 660 52 T 690 15 T 720 38 T 750 25 T 780 32 T 800 30 L 800 30 L 0 30 Z"
+                                        fill="currentColor" fill-opacity="0.25" stroke="currentColor"
+                                        stroke-width="1.5"></path>
+                                    <path
+                                        d="M0 30 Q 20 22, 40 30 T 80 30 T 120 18 T 160 42 T 200 10 T 240 50 T 280 20 T 320 30 T 360 14 T 400 46 T 440 22 T 480 30 T 520 16 T 560 44 T 600 24 T 640 10 T 680 50 T 720 22 T 760 30 L 800 30"
+                                        stroke="currentColor" stroke-linecap="round" stroke-width="1.8"></path>
+                                </svg>
+                                <div class="stem-playhead" id="playhead-speech" style="left: 0%;">
+                                    <span class="playhead-top"></span>
+                                    <span class="playhead-bot"></span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Stem 2: ASMR / SFX -->
+                        <div class="comp-stem-card stem-sfx" id="compStemCard-sfx" data-stem="sfx">
+                            <div class="stem-card-top">
+                                <div class="stem-top-left">
+                                    <button type="button" class="stem-single-play-btn" data-stem="sfx"
+                                        title="Nghe riêng luồng ASMR / SFX">
+                                        <svg viewBox="0 0 24 24" fill="currentColor" class="stem-icon-play">
+                                            <path d="M8 5v14l11-7z" />
+                                        </svg>
+                                    </button>
+                                    <div class="stem-meta-group">
+                                        <div class="stem-title-line">
+                                            <span class="stem-color-dot dot-purple"></span>
+                                            <span class="stem-name">ASMR / SFX (Foley & Micro-Transients)</span>
+                                            <span class="stem-number-badge font-mono">Stem #2</span>
+                                        </div>
+                                        <p class="stem-sub-meta font-mono" id="stemMeta-sfx">Transients Preserved • 48
+                                            kHz / 24-bit WAV • 62.4 MB • High-freq Boosted</p>
+                                    </div>
+                                </div>
+                                <div class="stem-controls-group">
+                                    <div class="solo-mute-wrap">
+                                        <button type="button" class="btn-solo" data-stem="sfx" title="Solo">S</button>
+                                        <button type="button" class="btn-mute" data-stem="sfx" title="Mute">M</button>
+                                    </div>
+                                    <div class="fader-wrap">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                                            class="fader-icon">
+                                            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                                            <path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07">
+                                            </path>
+                                        </svg>
+                                        <input type="range" class="fader-slider fader-purple" min="-60" max="6"
+                                            value="1.5" step="0.5" data-stem="sfx">
+                                        <span class="fader-db-label font-mono text-secondary" id="faderDb-sfx">+1.5
+                                            dB</span>
+                                    </div>
+                                    <button type="button" class="btn-export-stem" data-stem="sfx"
+                                        title="Lưu hoặc mở file này">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                                            class="tool-icon">
+                                            <path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"
+                                                stroke-linecap="round" stroke-linejoin="round" />
+                                        </svg>
+                                        <span>Xuất Stem</span>
+                                    </button>
+                                </div>
+                            </div>
+                            <div class="stem-waveform-box" data-stem="sfx">
+                                <svg class="waveform-svg svg-sfx" viewBox="0 0 800 60" preserveAspectRatio="none">
+                                    <path
+                                        d="M0 30 L 40 30 L 45 10 L 50 50 L 55 30 L 110 30 L 115 5 L 120 55 L 125 30 L 180 30 L 185 15 L 190 45 L 195 30 L 250 30 L 255 2 L 260 58 L 265 30 L 320 30 L 325 18 L 330 42 L 335 30 L 390 30 L 395 6 L 400 54 L 405 30 L 470 30 L 475 22 L 480 38 L 485 30 L 540 30 L 545 4 L 550 56 L 555 30 L 620 30 L 625 12 L 630 48 L 635 30 L 700 30 L 705 8 L 710 52 L 715 30 L 770 30 L 775 20 L 780 40 L 785 30 L 800 30"
+                                        stroke="currentColor" stroke-linecap="round" stroke-width="1.6"></path>
+                                    <path
+                                        d="M45 10 L 50 50 L 55 30 M 115 5 L 120 55 L 125 30 M 255 2 L 260 58 L 265 30 M 395 6 L 400 54 L 405 30 M 545 4 L 550 56 L 555 30 M 705 8 L 710 52 L 715 30"
+                                        stroke="currentColor" stroke-opacity="0.4" stroke-width="2.5"></path>
+                                </svg>
+                                <div class="stem-playhead" id="playhead-sfx" style="left: 0%;">
+                                    <span class="playhead-top"></span>
+                                    <span class="playhead-bot"></span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <!-- Stem 3: Background Music -->
+                        <div class="comp-stem-card stem-music" id="compStemCard-music" data-stem="music">
+                            <div class="stem-card-top">
+                                <div class="stem-top-left">
+                                    <button type="button" class="stem-single-play-btn" data-stem="music"
+                                        title="Nghe riêng luồng Music">
+                                        <svg viewBox="0 0 24 24" fill="currentColor" class="stem-icon-play">
+                                            <path d="M8 5v14l11-7z" />
+                                        </svg>
+                                    </button>
+                                    <div class="stem-meta-group">
+                                        <div class="stem-title-line">
+                                            <span class="stem-color-dot dot-emerald"></span>
+                                            <span class="stem-name">Nhạc nền (Background Music / Beat)</span>
+                                            <span class="stem-number-badge font-mono">Stem #3</span>
+                                        </div>
+                                        <p class="stem-sub-meta font-mono" id="stemMeta-music">Harmonic Score • 48 kHz /
+                                            24-bit WAV • 93.9 MB • Full Stereo Field</p>
+                                    </div>
+                                </div>
+                                <div class="stem-controls-group">
+                                    <div class="solo-mute-wrap">
+                                        <button type="button" class="btn-solo" data-stem="music" title="Solo">S</button>
+                                        <button type="button" class="btn-mute" data-stem="music" title="Mute">M</button>
+                                    </div>
+                                    <div class="fader-wrap">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                                            class="fader-icon">
+                                            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                                            <path d="M19.07 4.93a10 10 0 0 1 0 14.14M15.54 8.46a5 5 0 0 1 0 7.07">
+                                            </path>
+                                        </svg>
+                                        <input type="range" class="fader-slider fader-emerald" min="-60" max="6"
+                                            value="-2" step="0.5" data-stem="music">
+                                        <span class="fader-db-label font-mono text-emerald-400" id="faderDb-music">-2.0
+                                            dB</span>
+                                    </div>
+                                    <button type="button" class="btn-export-stem" data-stem="music"
+                                        title="Lưu hoặc mở file này">
+                                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                                            class="tool-icon">
+                                            <path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"
+                                                stroke-linecap="round" stroke-linejoin="round" />
+                                        </svg>
+                                        <span>Xuất Stem</span>
+                                    </button>
+                                </div>
+                            </div>
+                            <div class="stem-waveform-box" data-stem="music">
+                                <svg class="waveform-svg svg-music" viewBox="0 0 800 60" preserveAspectRatio="none">
+                                    <path
+                                        d="M0 30 C 30 10, 50 50, 80 30 C 110 15, 140 45, 170 30 C 200 5, 230 55, 260 30 C 290 12, 320 48, 350 30 C 380 18, 410 42, 440 30 C 470 8, 500 52, 530 30 C 560 16, 590 44, 620 30 C 650 4, 680 56, 710 30 C 740 18, 770 42, 800 30 L 800 30 L 0 30 Z"
+                                        fill="currentColor" fill-opacity="0.2" stroke="currentColor" stroke-width="1.5">
+                                    </path>
+                                    <path
+                                        d="M0 30 C 30 18, 50 42, 80 30 C 110 20, 140 40, 170 30 C 200 12, 230 48, 260 30 C 290 18, 320 42, 350 30 C 380 22, 410 38, 440 30 C 470 14, 500 46, 530 30 C 560 20, 590 40, 620 30 C 650 10, 680 50, 710 30 C 740 22, 770 38, 800 30"
+                                        stroke="currentColor" stroke-width="1.8"></path>
+                                </svg>
+                                <div class="stem-playhead" id="playhead-music" style="left: 0%;">
+                                    <span class="playhead-top"></span>
+                                    <span class="playhead-bot"></span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Destination Folder & File Summary Card -->
+                    <div class="dest-summary-card">
+                        <div class="dest-header-row">
+                            <div class="dest-title-group">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                                    class="dest-icon">
+                                    <path d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z"
+                                        stroke-linecap="round" stroke-linejoin="round" />
+                                </svg>
+                                <h3 class="dest-title">Thư Mục Xuất Bản Hoàn Tất</h3>
+                            </div>
+                            <div class="dest-actions-group">
+                                <button type="button" class="btn-dest-tool" id="btnCopyPath" title="Sao chép đường dẫn">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                                        class="tool-icon">
+                                        <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                                        <path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" />
+                                    </svg>
+                                    <span id="copyPathLabel">Sao chép đường dẫn</span>
+                                </button>
+                                <button type="button" class="btn-dest-tool" id="btnChangeDestFolder"
+                                    title="Đổi thư mục mặc định">
+                                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                                        class="tool-icon">
+                                        <path
+                                            d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z"
+                                            stroke-linecap="round" stroke-linejoin="round" />
+                                    </svg>
+                                    <span>Đổi thư mục mặc định</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="dest-path-bar font-mono">
+                            <div class="dest-path-left">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"
+                                    class="path-check-icon">
+                                    <polyline points="20 6 9 17 4 12" />
+                                </svg>
+                                <span class="dest-path-text"
+                                    id="destPathText">C:\Users\Studio\Desktop\Exports_Audio\</span>
+                            </div>
+                            <span class="dest-storage-tag">NTFS Local Storage</span>
+                        </div>
+
+                        <div class="dest-files-grid" id="destFilesGrid">
+                            <!-- Dynamic File Cards will be populated here -->
+                        </div>
+                    </div>
+
+                    <!-- System Diagnostics & Cache Banner -->
+                    <div class="diagnostics-banner font-mono">
+                        <div class="diag-left">
+                            <span class="diag-item text-emerald-400">
+                                <span class="diag-dot"></span>
+                                Đã giải phóng 3.4 GB VRAM GPU
+                            </span>
+                            <span class="diag-sep">|</span>
+                            <span class="diag-item">
+                                Tổng dung lượng xuất: <strong class="text-white" id="repTotalSize">240.5 MB</strong>
+                            </span>
+                            <span class="diag-sep">|</span>
+                            <span class="diag-item">
+                                Trạng thái bộ đệm: <span class="text-accent-cyan">Đã dọn dẹp</span>
+                            </span>
+                        </div>
+                        <div class="diag-right">
+                            <button type="button" class="btn-diag-action" id="btnClearDiagCache">
+                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                                    class="tool-icon">
+                                    <path
+                                        d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
+                                        stroke-linecap="round" stroke-linejoin="round" />
+                                </svg>
+                                <span>Xoá cache tạm</span>
+                            </button>
+                        </div>
+                    </div>
+                </div><!-- END #viewCompletion -->
+            </div>
+        </main>
+
+        <!-- Desktop Window Status Footer Bar -->
+        <footer class="app-footer" data-purpose="app-footer-statusbar">
+            <div class="footer-left">
+                <span class="status-pulse-dot"></span>
+                <span class="footer-text" id="cacheInfo">Đã sẵn sàng. Bộ nhớ đệm tạm thời: <strong
+                        class="font-mono text-slate-200">54 MB</strong></span>
+            </div>
+            <div class="footer-right">
+                <button type="button" class="btn-footer-link" id="clearCache">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="footer-icon">
+                        <path
+                            d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"
+                            stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                    <span>Xoá bộ nhớ đệm</span>
+                </button>
+                <span class="footer-divider">|</span>
+                <span class="engine-version-tag font-mono">AI Core v2.4 (Demucs Hybrid)</span>
+            </div>
+        </footer>
+    </div>
+
+    <script src="app.js"></script>
 </body>
+
 </html>

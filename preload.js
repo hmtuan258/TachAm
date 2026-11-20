@@ -15,6 +15,10 @@ contextBridge.exposeInMainWorld('tachAm', {
     downloadModel: () => ipcRenderer.invoke('model:download'),
     cancelModelDownload: () => ipcRenderer.invoke('model:cancel'),
     importModel: () => ipcRenderer.invoke('model:import'),
+    minimize: () => ipcRenderer.invoke('window:minimize'),
+    maximize: () => ipcRenderer.invoke('window:maximize'),
+    close: () => ipcRenderer.invoke('window:close'),
+    isMaximized: () => ipcRenderer.invoke('window:isMaximized'),
     onModelProgress: (callback) => {
         const listener = (_event, payload) => callback(payload);
         ipcRenderer.on('model:progress', listener);
