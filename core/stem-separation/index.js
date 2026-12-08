@@ -214,7 +214,7 @@ async function acquireStemLock({ cacheDir, key, isCached, onProgress, checkpoint
 async function ensureSeparatedStems({
     inputPath, ffmpegPath, modelPath, cacheDir, taskId, runCommand,
     log = () => {}, onProgress, checkpoint, preferGpu = true, engine = 'demucs', createRunner = null,
-    workers, sessionOptions = {}, overlap,
+    workers, sessionOptions = {}, overlap, gpuLoad = 'max',
 }) {
     const def = getStemEngine(engine);
     if (!def) throw new Error(`Stem separation mode "${engine}" is not available yet.`);
@@ -254,7 +254,7 @@ async function ensureSeparatedStems({
         await runCommand(ffmpegPath, ['-y', '-v', 'error', '-i', inputPath, '-vn', '-ac', '2', '-ar', String(DNR_SAMPLE_RATE), '-f', 'f32le', '-acodec', 'pcm_f32le', mixRaw]);
         if (!fs.existsSync(mixRaw) || fs.statSync(mixRaw).size === 0) throw new Error('source has no decodable audio');
         runner = await (createRunner || def.createRunner)(modelPath, { preferGpu, log, sessionOptions });
-        await def.separate({ inputRawPath: mixRaw, outputRawPaths: stemRaw, runner, onProgress: reportProgress, checkpoint, workers, ...(overlap === undefined ? {} : { overlap }) });
+        await def.separate({ inputRawPath: mixRaw, outputRawPaths: stemRaw, runner, onProgress: reportProgress, checkpoint, workers, gpuLoad, ...(overlap === undefined ? {} : { overlap }) });
         // Encode the stems in parallel (one ffmpeg each).
         await Promise.all(sources.map((source) => runCommand(ffmpegPath, ['-y', '-v', 'error', '-f', 'f32le', '-ar', String(DNR_SAMPLE_RATE), '-ac', '2', '-i', stemRaw[source], '-c:a', 'flac', '-sample_fmt', 's32', '-bits_per_raw_sample', '24', stemTmp[source]])));
         for (const source of sources) {

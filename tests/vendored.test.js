@@ -74,7 +74,7 @@ test('file separation streams overlapping segments back to the full signal', asy
         const progress = [];
         const res = await dnr.separateRawStereoFile({ inputRawPath, outputRawPaths, runCore: identityCore, overlap: 0.25, onProgress: (d, t) => progress.push(`${d}/${t}`) });
         assert.equal(res.numSamples, n);
-        assert.deepEqual(progress, ['1/3', '2/3', '3/3']);
+        assert.deepEqual(progress, ['0/3', '1/3', '2/3', '3/3']); // 0/N once the model is loaded
         const out = fs.readFileSync(outputRawPaths.music);
         assert.equal(out.length, n * 8);
         const oL = new Float32Array(n);

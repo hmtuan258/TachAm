@@ -181,6 +181,16 @@ function segmentOffsets(numSamples, overlap = DEFAULT_OVERLAP) {
     return offsets;
 }
 
+const GPU_LOAD_PROFILES = Object.freeze({
+    max: Object.freeze({ singleInFlight: false, segmentDelayMs: 0 }),
+    balanced: Object.freeze({ singleInFlight: true, segmentDelayMs: 150 }),
+    low: Object.freeze({ singleInFlight: true, segmentDelayMs: 350 }),
+});
+
+function resolveGpuLoad(gpuLoad) {
+    return GPU_LOAD_PROFILES[gpuLoad] || GPU_LOAD_PROFILES.max;
+}
+
 /**
  * Separates a raw interleaved stereo float32 (44.1 kHz) file into one raw interleaved file per
  * source. Streams through the input and flushes finished output as it goes, so memory stays
@@ -198,8 +208,9 @@ function segmentOffsets(numSamples, overlap = DEFAULT_OVERLAP) {
  * @param {() => (void | Promise<void>)} [params.checkpoint] throws to cancel between segments
  * @param {number} [params.overlap] fraction of each segment shared with the next (0..0.5)
  * @param {number} [params.workers] DSP worker threads (0 = this thread only)
+ * @param {'max' | 'balanced' | 'low'} [params.gpuLoad] GPU pacing profile
  */
-async function separateRawStereoFile({ inputRawPath, outputRawPaths, runCore, onProgress, checkpoint, overlap = DEFAULT_OVERLAP, workers }) {
+async function separateRawStereoFile({ inputRawPath, outputRawPaths, runCore, onProgress, checkpoint, overlap = DEFAULT_OVERLAP, workers, gpuLoad = 'max' }) {
     const numSamples = Math.floor(fs.statSync(inputRawPath).size / 8);
     if (numSamples <= 0) throw new Error('Stem separation: empty audio.');
     const inFd = fs.openSync(inputRawPath, 'r');
@@ -210,6 +221,8 @@ async function separateRawStereoFile({ inputRawPath, outputRawPaths, runCore, on
         const weights = segmentWeights();
         const offsets = segmentOffsets(numSamples, overlap);
         const stride = segmentStride(overlap);
+        // Model is loaded: report 0/N so the UI leaves "loading" and the ETA clock starts here.
+        if (onProgress) onProgress(0, offsets.length);
         // Accumulators cover [base, base + SEGMENT + stride); everything before the next
         // segment's start is final once the current segment is added.
         const span = SEGMENT + stride;
@@ -274,8 +287,10 @@ async function separateRawStereoFile({ inputRawPath, outputRawPaths, runCore, on
             if (onProgress) onProgress(meta.c + 1, offsets.length);
         };
 
-        // Keep the GPU fed: one segment per DSP worker plus a couple queued at the network.
-        const inFlightLimit = Math.max(2, pool.size + 2);
+        // Keep the GPU fed: one segment per DSP worker plus a couple queued at the network,
+        // or throttle to sequential + cooldown delay when gpuLoad is 'balanced' / 'low'.
+        const loadProfile = resolveGpuLoad(gpuLoad);
+        const inFlightLimit = loadProfile.singleInFlight ? 1 : Math.max(2, pool.size + 2);
         const inFlight = new Map();
         let started = 0;
         for (let c = 0; c < offsets.length; c++) {
@@ -287,6 +302,10 @@ async function separateRawStereoFile({ inputRawPath, outputRawPaths, runCore, on
             const { meta, sources } = await inFlight.get(c);
             inFlight.delete(c);
             accumulate(meta, sources);
+            if (loadProfile.segmentDelayMs > 0 && c + 1 < offsets.length) {
+                if (checkpoint) await checkpoint();
+                await new Promise((resolve) => setTimeout(resolve, loadProfile.segmentDelayMs));
+            }
         }
         flush(numSamples);
         await writer.finish();
@@ -384,6 +403,7 @@ module.exports = {
     readStereo,
     createRawWriter,
     segmentOffsets,
+    resolveGpuLoad,
     separateRawStereoFile,
     createDnrRunner,
 };

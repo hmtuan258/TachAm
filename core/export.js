@@ -31,20 +31,30 @@ function buildExportArgs(stemPath, outPath, format) {
     return ['-y', '-v', 'error', '-i', stemPath, '-map_metadata', '-1', ...codec, outPath];
 }
 
-/**
- * Writes the export to a temp name next to the target and renames it when complete, so a
- * cancelled export never leaves a half-written file under the final name.
- * @returns {Promise<string>} final path
- */
-async function exportStem({ stemPath, inputPath, outputDir, tag, format, ffmpegPath, runCommand }) {
+/** @returns {string[]} ffmpeg args to mix multiple stems into one file without attenuation */
+function buildMergeArgs(stemPaths, outPath, format) {
+    const fmt = normalizeFormat(format);
+    const codec = FORMATS[fmt].codec || ['-c:a', 'flac'];
+    const args = ['-y', '-v', 'error'];
+    for (const stemPath of stemPaths) {
+        args.push('-i', stemPath);
+    }
+    const inputs = stemPaths.map((_, idx) => `[${idx}:a]`).join('');
+    args.push(
+        '-filter_complex', `${inputs}amix=inputs=${stemPaths.length}:duration=longest:normalize=0[outa]`,
+        '-map', '[outa]', '-map_metadata', '-1', ...codec,
+        outPath,
+    );
+    return args;
+}
+
+async function writeAtomicExport({ inputPath, outputDir, tag, format, runWrite }) {
     const def = FORMATS[normalizeFormat(format)];
     fs.mkdirSync(outputDir, { recursive: true });
     const finalPath = uniqueOutputPath(outputDir, inputPath, tag, def.ext);
     const tempPath = path.join(outputDir, `.${path.basename(finalPath, `.${def.ext}`)}.tmp-${process.pid}-${Date.now()}.${def.ext}`);
     try {
-        const args = buildExportArgs(stemPath, tempPath, def.id);
-        if (args) await runCommand(ffmpegPath, args);
-        else fs.copyFileSync(stemPath, tempPath);
+        await runWrite(tempPath, def.id);
         fs.renameSync(tempPath, finalPath);
         return finalPath;
     } finally {
@@ -52,4 +62,46 @@ async function exportStem({ stemPath, inputPath, outputDir, tag, format, ffmpegP
     }
 }
 
-module.exports = { FORMATS, normalizeFormat, uniqueOutputPath, buildExportArgs, exportStem };
+/**
+ * Writes the export to a temp name next to the target and renames it when complete, so a
+ * cancelled export never leaves a half-written file under the final name.
+ * @returns {Promise<string>} final path
+ */
+async function exportStem({ stemPath, inputPath, outputDir, tag, format, ffmpegPath, runCommand }) {
+    return writeAtomicExport({
+        inputPath,
+        outputDir,
+        tag,
+        format,
+        runWrite: async (tempPath, fmtId) => {
+            const args = buildExportArgs(stemPath, tempPath, fmtId);
+            if (args) await runCommand(ffmpegPath, args);
+            else fs.copyFileSync(stemPath, tempPath);
+        },
+    });
+}
+
+/**
+ * Mixes multiple separated stems into a single output file atomically.
+ * @returns {Promise<string>} final path
+ */
+async function exportMergedStems({ stemPaths, inputPath, outputDir, tag, format, ffmpegPath, runCommand }) {
+    if (!Array.isArray(stemPaths) || stemPaths.length === 0) {
+        throw new Error('Không có stem nào để gộp.');
+    }
+    if (stemPaths.length === 1) {
+        return exportStem({ stemPath: stemPaths[0], inputPath, outputDir, tag, format, ffmpegPath, runCommand });
+    }
+    return writeAtomicExport({
+        inputPath,
+        outputDir,
+        tag,
+        format,
+        runWrite: async (tempPath, fmtId) => {
+            const args = buildMergeArgs(stemPaths, tempPath, fmtId);
+            await runCommand(ffmpegPath, args);
+        },
+    });
+}
+
+module.exports = { FORMATS, normalizeFormat, uniqueOutputPath, buildExportArgs, buildMergeArgs, exportStem, exportMergedStems };

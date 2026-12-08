@@ -4,6 +4,7 @@ const { contextBridge, ipcRenderer, webUtils } = require('electron');
 contextBridge.exposeInMainWorld('tachAm', {
     info: () => ipcRenderer.invoke('app:info'),
     pickFile: () => ipcRenderer.invoke('dialog:pickFile'),
+    pickFiles: () => ipcRenderer.invoke('dialog:pickFiles'),
     pickFolder: (current) => ipcRenderer.invoke('dialog:pickFolder', current),
     pathForFile: (file) => webUtils.getPathForFile(file),
     probe: (filePath) => ipcRenderer.invoke('file:probe', filePath),
@@ -15,7 +16,11 @@ contextBridge.exposeInMainWorld('tachAm', {
     downloadModel: () => ipcRenderer.invoke('model:download'),
     cancelModelDownload: () => ipcRenderer.invoke('model:cancel'),
     importModel: () => ipcRenderer.invoke('model:import'),
+    installPyTorch: () => ipcRenderer.invoke('pytorch:install'),
+    cancelPyTorchInstall: () => ipcRenderer.invoke('pytorch:cancel'),
+    pickPyTorchPython: () => ipcRenderer.invoke('pytorch:pickPython'),
     minimize: () => ipcRenderer.invoke('window:minimize'),
+    flash: () => ipcRenderer.invoke('window:flash'),
     maximize: () => ipcRenderer.invoke('window:maximize'),
     close: () => ipcRenderer.invoke('window:close'),
     isMaximized: () => ipcRenderer.invoke('window:isMaximized'),
@@ -23,6 +28,11 @@ contextBridge.exposeInMainWorld('tachAm', {
         const listener = (_event, payload) => callback(payload);
         ipcRenderer.on('model:progress', listener);
         return () => ipcRenderer.removeListener('model:progress', listener);
+    },
+    onPyTorchProgress: (callback) => {
+        const listener = (_event, payload) => callback(payload);
+        ipcRenderer.on('pytorch:progress', listener);
+        return () => ipcRenderer.removeListener('pytorch:progress', listener);
     },
     onJobEvent: (callback) => {
         const listener = (_event, payload) => callback(payload);

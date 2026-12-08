@@ -15,18 +15,36 @@ const MODES = Object.freeze(['standard', 'fast']);
 const FAST_OVERLAP = 0.02;
 
 /**
- * @param {{ component: string, mode?: string }} params
- * @returns {{ component: string, mode: 'standard' | 'fast', engine: 'demucs', stem: string, overlap: number | undefined }}
+ * @param {{ component?: string, components?: string[], mode?: string, merge?: boolean }} params
+ * @returns {{ component: string, components: string[], merge: boolean, mode: 'standard' | 'fast', engine: 'demucs', stem: string, stems: string[], tag: string, overlap: number | undefined }}
  *   overlap undefined = the engine default (cached under ClipForge's profile)
  */
-function resolveJobPlan({ component, mode = 'standard' }) {
-    if (!COMPONENTS[component]) throw new Error(`Thành phần không hợp lệ: ${component}`);
+function resolveJobPlan({ component, components, mode = 'standard', merge = false }) {
+    const rawList = Array.isArray(components) && components.length > 0
+        ? components
+        : (component ? [component] : []);
+    if (rawList.length === 0) throw new Error('Chưa chọn thành phần cần tách.');
+
+    const list = [];
+    for (const item of rawList) {
+        if (!COMPONENTS[item]) throw new Error(`Thành phần không hợp lệ: ${item}`);
+        if (!list.includes(item)) list.push(item);
+    }
+
+    const primary = list[0];
+    const isMerge = Boolean(merge && list.length > 1);
     const fast = mode === 'fast';
     return {
-        component,
+        component: primary,
+        components: list,
+        merge: isMerge,
         mode: fast ? 'fast' : 'standard',
         engine: 'demucs',
-        stem: component,
+        stem: primary,
+        stems: list,
+        tag: isMerge
+            ? list.map((c) => COMPONENTS[c].fileTag).join(' + ')
+            : COMPONENTS[primary].fileTag,
         overlap: fast ? FAST_OVERLAP : undefined,
     };
 }

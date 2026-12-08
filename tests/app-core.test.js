@@ -7,8 +7,8 @@ const path = require('node:path');
 const { execFileSync, spawnSync } = require('node:child_process');
 
 const { planThreads } = require('../core/threads');
-const { resolveJobPlan } = require('../core/components');
-const { uniqueOutputPath, buildExportArgs, normalizeFormat } = require('../core/export');
+const { resolveJobPlan, COMPONENTS } = require('../core/components');
+const { uniqueOutputPath, buildExportArgs, buildMergeArgs, normalizeFormat } = require('../core/export');
 const { parseProbeOutput, probeMedia } = require('../core/probe');
 const { runSeparationJob, friendlyError } = require('../core/job');
 const { createCommandRunner } = require('../core/run-command');
@@ -32,12 +32,40 @@ test('threads: CPU gives the network most cores, DSP pool a few; GPU sizes the p
 
 test('component plan: both modes run Demucs for every component; Nhanh = 2% segment overlap', () => {
     for (const component of ['speech', 'music', 'sfx']) {
-        assert.deepEqual(resolveJobPlan({ component }), { component, mode: 'standard', engine: 'demucs', stem: component, overlap: undefined });
-        assert.deepEqual(resolveJobPlan({ component, mode: 'fast' }), { component, mode: 'fast', engine: 'demucs', stem: component, overlap: 0.02 });
+        assert.deepEqual(resolveJobPlan({ component }), {
+            component,
+            components: [component],
+            merge: false,
+            mode: 'standard',
+            engine: 'demucs',
+            stem: component,
+            stems: [component],
+            tag: COMPONENTS[component].fileTag,
+            overlap: undefined,
+        });
+        assert.deepEqual(resolveJobPlan({ component, mode: 'fast' }), {
+            component,
+            components: [component],
+            merge: false,
+            mode: 'fast',
+            engine: 'demucs',
+            stem: component,
+            stems: [component],
+            tag: COMPONENTS[component].fileTag,
+            overlap: 0.02,
+        });
     }
+    const mergedPlan = resolveJobPlan({ components: ['speech', 'sfx', 'speech'], merge: true });
+    assert.deepEqual(mergedPlan.stems, ['speech', 'sfx']);
+    assert.equal(mergedPlan.merge, true);
+    assert.equal(mergedPlan.tag, 'Lời nói + ASMR - SFX');
+
     const eightMin = 481 * 44100;
     assert.equal(dnr.segmentOffsets(eightMin, 0.02).length, 57, 'Nhanh: 57 segments for 8 min');
     assert.equal(dnr.segmentOffsets(eightMin).length, 62, 'Chuẩn: 62 segments');
+    assert.deepEqual(dnr.resolveGpuLoad('max'), { singleInFlight: false, segmentDelayMs: 0 });
+    assert.deepEqual(dnr.resolveGpuLoad('balanced'), { singleInFlight: true, segmentDelayMs: 150 });
+    assert.deepEqual(dnr.resolveGpuLoad('low'), { singleInFlight: true, segmentDelayMs: 350 });
     assert.throws(() => resolveJobPlan({ component: 'vocals' }), /không hợp lệ/);
 });
 
@@ -48,6 +76,9 @@ test('export: names never overwrite, args per format', () => {
     assert.deepEqual(buildExportArgs('s.flac', 'o.wav', 'wav').slice(-3), ['-c:a', 'pcm_s16le', 'o.wav']);
     assert.ok(buildExportArgs('s.flac', 'o.m4a', 'm4a').includes('aac'));
     assert.equal(buildExportArgs('s.flac', 'o.flac', 'flac'), null, 'FLAC is the cached stem copied as is');
+    const mergeArgs = buildMergeArgs(['a.flac', 'b.flac'], 'o.wav', 'wav');
+    assert.ok(mergeArgs.includes('[0:a][1:a]amix=inputs=2:duration=longest:normalize=0[outa]'));
+    assert.deepEqual(buildMergeArgs(['a.flac', 'b.flac'], 'o.flac', 'flac').slice(-3), ['-c:a', 'flac', 'o.flac']);
     assert.equal(normalizeFormat('mp3'), 'wav');
 });
 
@@ -115,7 +146,7 @@ test('job: video/audio in, chosen component out (WAV / FLAC / M4A), cache reused
         const progress = [];
         const first = await runSeparationJob({ ...base, component: 'music', format: 'wav', onPhase: (p) => phases.push(p), onProgress: (d, t) => progress.push(`${d}/${t}`) });
         assert.deepEqual(phases, ['prepare', 'separate', 'export']);
-        assert.deepEqual(progress, ['1/2', '2/2']);
+        assert.deepEqual(progress, ['0/2', '1/2', '2/2']);
         assert.equal(first.cacheHit, false);
         assert.equal(path.basename(first.outputPath), 'clip - Nhạc nền.wav');
         const probe = await probeMedia(FFMPEG, first.outputPath);
@@ -135,7 +166,7 @@ test('job: video/audio in, chosen component out (WAV / FLAC / M4A), cache reused
         const fast = await runSeparationJob({ ...base, component: 'speech', mode: 'fast', onProgress: (d, t) => fastProgress.push(`${d}/${t}`) });
         assert.equal(fast.cacheHit, false);
         assert.equal(fast.plan.overlap, 0.02);
-        assert.deepEqual(fastProgress, ['1/2', '2/2']);
+        assert.deepEqual(fastProgress, ['0/2', '1/2', '2/2']);
         assert.equal((await runSeparationJob({ ...base, component: 'music', mode: 'fast' })).cacheHit, true);
         assert.equal((await runSeparationJob({ ...base, component: 'sfx', mode: 'standard' })).cacheHit, true, 'Chuẩn stems still there');
         const fastMusic = path.join(dir, 'clip - Nhạc nền (2).wav');
@@ -143,6 +174,13 @@ test('job: video/audio in, chosen component out (WAV / FLAC / M4A), cache reused
 
         const again = await runSeparationJob({ ...base, component: 'music', format: 'wav' });
         assert.equal(path.basename(again.outputPath), 'clip - Nhạc nền (3).wav');
+
+        const merged = await runSeparationJob({ ...base, components: ['music', 'sfx'], merge: true, format: 'wav' });
+        assert.equal(merged.cacheHit, true);
+        assert.equal(merged.plan.merge, true);
+        assert.equal(path.basename(merged.outputPath), 'clip - Nhạc nền + ASMR - SFX.wav');
+        assert.ok(maxVolume(merged.outputPath) > -30, 'merged music+sfx carries audio');
+
         assert.deepEqual(fs.readdirSync(dir).filter((n) => n.includes('.tmp-')), [], 'no temp exports left');
     } finally {
         fs.rmSync(dir, { recursive: true, force: true });

@@ -52,12 +52,16 @@ function createWorkerSession(modelPath, providers, log, sessionOptions = {}) {
                         worker.postMessage({ id, feeds }, transfer);
                     }),
                     release: () => new Promise((resolveRelease) => {
+                        let done = false;
                         onReleased = () => {
-                            worker.terminate().catch(() => {}).finally(resolveRelease);
+                            if (done) return;
+                            done = true;
+                            resolveRelease();
                         };
                         worker.postMessage('release');
-                        // Never hang on release.
-                        setTimeout(() => onReleased && onReleased(), 2000).unref?.();
+                        // Wait cleanly for core-worker to finish in-flight session.run() and release;
+                        // never call worker.terminate() during native C++ ONNX Runtime inference.
+                        setTimeout(() => onReleased && onReleased(), 15000).unref?.();
                     }),
                 });
             } else if (message.type === 'failed') {

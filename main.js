@@ -7,6 +7,7 @@ const { cpuCount, planThreads } = require('./core/threads');
 const { probeMedia } = require('./core/probe');
 const { resolveStemCacheDir, getStemCacheInfo, clearStemCache } = require('./core/stem-separation');
 const { MODEL, findModel, downloadModel, importModel, friendlyModelError } = require('./core/model-store');
+const { findPyTorchEnv, probePyTorchEnv, installPyTorchRuntime, friendlyPyTorchError } = require('./core/pytorch-store');
 
 // Tests run the app against a throwaway profile and a local model server.
 if (process.env.TACHAM_USER_DATA) app.setPath('userData', process.env.TACHAM_USER_DATA);
@@ -22,6 +23,19 @@ const ffmpegPath = () => (app.isPackaged
 const userModelsDir = () => path.join(app.getPath('userData'), 'models');
 const modelPath = () => findModel([userModelsDir(), path.join(resourceRoot(), 'models')]);
 const modelsDir = () => { const found = modelPath(); return found ? path.dirname(found) : userModelsDir(); };
+const userPyTorchDir = () => path.join(app.getPath('userData'), 'pytorch');
+const pytorchConfigPath = () => path.join(userPyTorchDir(), 'config.json');
+const readCustomPython = () => {
+    try {
+        return JSON.parse(fs.readFileSync(pytorchConfigPath(), 'utf8')).pythonPath || null;
+    } catch (_) {
+        return null;
+    }
+};
+const writeCustomPython = (pythonPath) => {
+    fs.mkdirSync(userPyTorchDir(), { recursive: true });
+    fs.writeFileSync(pytorchConfigPath(), JSON.stringify({ pythonPath }), 'utf8');
+};
 const cacheDir = () => resolveStemCacheDir(app.getPath('temp'));
 
 let win = null;
@@ -40,6 +54,7 @@ function createWindow() {
         minWidth: 540,
         minHeight: 640,
         title: 'Tách Âm',
+        icon: path.join(__dirname, 'renderer', 'assets', 'icon.ico'),
         frame: false,
         backgroundColor: '#0c0e12',
         show: false,
@@ -55,9 +70,17 @@ function createWindow() {
     // Links never open inside the app.
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     win.webContents.on('will-navigate', (event) => event.preventDefault());
+    // Taskbar flash (window:flash) stops once the user comes back to the window.
+    win.on('focus', () => win.flashFrame(false));
     win.on('closed', () => { win = null; });
 }
 
+// Blinks the taskbar button (e.g. a file finished) when the window is not in front.
+ipcMain.handle('window:flash', () => {
+    if (!win || win.isDestroyed() || win.isFocused()) return false;
+    win.flashFrame(true);
+    return true;
+});
 ipcMain.handle('window:minimize', () => { if (win) win.minimize(); });
 ipcMain.handle('window:maximize', () => {
     if (!win) return false;
@@ -84,6 +107,7 @@ ipcMain.handle('app:info', () => {
         modelDownloadSize: MODEL.downloadSize,
         modelSize: MODEL.size,
         models,
+        pytorch: findPyTorchEnv({ pytorchDir: userPyTorchDir(), customPythonPath: readCustomPython() }),
         cache: getStemCacheInfo(cacheDir()),
     };
 });
@@ -98,6 +122,18 @@ ipcMain.handle('dialog:pickFile', async () => {
         ],
     });
     return result.canceled ? null : result.filePaths[0];
+});
+
+ipcMain.handle('dialog:pickFiles', async () => {
+    const result = await dialog.showOpenDialog(win, {
+        title: 'Chọn một hoặc nhiều video / audio',
+        properties: ['openFile', 'multiSelections'],
+        filters: [
+            { name: 'Video / Audio', extensions: MEDIA_EXTENSIONS },
+            { name: 'Tất cả file', extensions: ['*'] },
+        ],
+    });
+    return result.canceled ? [] : result.filePaths;
 });
 
 ipcMain.handle('dialog:pickFolder', async (_event, current) => {
@@ -129,22 +165,29 @@ ipcMain.handle('job:start', (_event, params) => {
         workerData: {
             inputPath: String(params.inputPath),
             component: params.component,
+            components: Array.isArray(params.components) ? params.components : undefined,
+            merge: !!params.merge,
             mode: params.mode,
             format: params.format,
             outputDir: params.outputDir || null,
             useGpu: !!params.useGpu,
+            gpuLoad: params.gpuLoad || 'max',
+            runtime: params.runtime === 'pytorch' ? 'pytorch' : 'onnx',
+            pythonPath: params.pythonPath || findPyTorchEnv({ pytorchDir: userPyTorchDir(), customPythonPath: readCustomPython() }).pythonPath,
             ffmpegPath: ffmpegPath(),
             modelsDir: modelsDir(),
             cacheDir: cacheDir(),
         },
     });
-    job = { id, worker, cancelled: false, finished: false };
+    let resolveDone;
+    const donePromise = new Promise((resolve) => { resolveDone = resolve; });
+    job = { id, worker, cancelled: false, finished: false, donePromise };
     const finish = (payload) => {
         if (!job || job.id !== id || job.finished) return;
         job.finished = true;
         job = null;
         send('job:event', { id, ...payload });
-        worker.terminate().catch(() => {});
+        resolveDone();
     };
     worker.on('message', (message) => {
         if (message.type === 'done') finish({ type: 'done', result: message.result });
@@ -156,20 +199,14 @@ ipcMain.handle('job:start', (_event, params) => {
     return { ok: true, id };
 });
 
-ipcMain.handle('job:cancel', () => {
+ipcMain.handle('job:cancel', async () => {
     if (!job) return false;
     const current = job;
     current.cancelled = true;
     current.worker.postMessage('cancel');
-    // The model call in progress cannot be interrupted; stop the worker if it does not wind down.
-    setTimeout(() => {
-        if (job === current && !current.finished) {
-            current.finished = true;
-            job = null;
-            send('job:event', { id: current.id, type: 'error', error: 'Đã huỷ.', cancelled: true });
-            current.worker.terminate().catch(() => {});
-        }
-    }, 4000);
+    // Wait for the worker to hit checkpoint() and release ONNX Runtime cleanly;
+    // calling worker.terminate() during native C++ inference crashes Electron.
+    await current.donePromise;
     return true;
 });
 
@@ -221,9 +258,45 @@ ipcMain.handle('model:import', async () => {
     }
 });
 
+// ---- PyTorch CUDA runtime (on-demand download, not bundled in installer) ----
+let pytorchInstall = null;
+ipcMain.handle('pytorch:install', async () => {
+    if (pytorchInstall) return { ok: false, error: 'Đang cài đặt PyTorch CUDA.' };
+    pytorchInstall = new AbortController();
+    try {
+        const status = await installPyTorchRuntime({
+            pytorchDir: userPyTorchDir(),
+            customPythonPath: readCustomPython(),
+            fetchImpl: (url, init) => net.fetch(url, init),
+            signal: pytorchInstall.signal,
+            onProgress: (p) => send('pytorch:progress', p),
+        });
+        return { ok: true, status };
+    } catch (error) {
+        return { ok: false, error: friendlyPyTorchError(error), cancelled: pytorchInstall.signal.aborted };
+    } finally {
+        pytorchInstall = null;
+    }
+});
+ipcMain.handle('pytorch:cancel', () => {
+    if (pytorchInstall) pytorchInstall.abort();
+});
+ipcMain.handle('pytorch:pickPython', async () => {
+    const result = await dialog.showOpenDialog(win, {
+        title: 'Chọn python.exe đã cài PyTorch CUDA',
+        properties: ['openFile'],
+        filters: [{ name: 'Python Executable', extensions: ['exe'] }],
+    });
+    if (result.canceled) return { ok: false, canceled: true };
+    const status = probePyTorchEnv(result.filePaths[0]);
+    if (status.ok || status.hasTorchCuda) writeCustomPython(status.pythonPath);
+    return status;
+});
+
 app.whenReady().then(createWindow);
 app.on('window-all-closed', () => {
     if (modelDownload) modelDownload.abort();
+    if (pytorchInstall) pytorchInstall.abort();
     if (job) {
         try { job.worker.postMessage('cancel'); } catch (_) { }
         job.worker.terminate().catch(() => {});

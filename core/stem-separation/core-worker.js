@@ -9,8 +9,17 @@ const { parentPort, workerData } = require('worker_threads');
 const ort = require('onnxruntime-node');
 
 let session = null;
+let releaseRequested = false;
+let queue = Promise.resolve();
 
 const shortError = (error) => String((error && error.message) || error).split('\n')[0].slice(0, 160);
+
+async function doRelease() {
+    try { if (session && session.release) await session.release(); } catch (_) { }
+    session = null;
+    parentPort.postMessage({ type: 'released' });
+    parentPort.close();
+}
 
 (async () => {
     let lastError = null;
@@ -27,27 +36,32 @@ const shortError = (error) => String((error && error.message) || error).split('\
     parentPort.postMessage({ type: 'failed', error: shortError(lastError || 'No ONNX Runtime provider available.') });
 })();
 
-parentPort.on('message', async (message) => {
+parentPort.on('message', (message) => {
     if (message === 'release') {
-        try { if (session && session.release) await session.release(); } catch (_) { }
-        session = null;
-        parentPort.postMessage({ type: 'released' });
+        releaseRequested = true;
+        queue = queue.then(doRelease);
         return;
     }
     const { id, feeds } = message;
-    try {
-        const tensors = {};
-        for (const [name, { data, dims }] of Object.entries(feeds)) tensors[name] = new ort.Tensor('float32', data, dims);
-        const result = await session.run(tensors);
-        const outputs = {};
-        for (const name of Object.keys(result)) outputs[name] = result[name].data;
-        const transfer = [...new Set(Object.values(outputs).map((data) => data.buffer))];
-        try {
-            parentPort.postMessage({ id, outputs }, transfer);
-        } catch (_) {
-            parentPort.postMessage({ id, outputs }); // buffers not detachable: copy instead
+    queue = queue.then(async () => {
+        if (releaseRequested || !session) {
+            parentPort.postMessage({ id, error: 'Stem separation session released.' });
+            return;
         }
-    } catch (error) {
-        parentPort.postMessage({ id, error: shortError(error) });
-    }
+        try {
+            const tensors = {};
+            for (const [name, { data, dims }] of Object.entries(feeds)) tensors[name] = new ort.Tensor('float32', data, dims);
+            const result = await session.run(tensors);
+            const outputs = {};
+            for (const name of Object.keys(result)) outputs[name] = result[name].data;
+            const transfer = [...new Set(Object.values(outputs).map((data) => data.buffer))];
+            try {
+                parentPort.postMessage({ id, outputs }, transfer);
+            } catch (_) {
+                parentPort.postMessage({ id, outputs }); // buffers not detachable: copy instead
+            }
+        } catch (error) {
+            parentPort.postMessage({ id, error: shortError(error) });
+        }
+    });
 });

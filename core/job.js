@@ -4,14 +4,17 @@ const fs = require('fs');
 const path = require('path');
 const { ensureSeparatedStems, getStemEngine } = require('./stem-separation');
 const { resolveJobPlan, COMPONENTS } = require('./components');
-const { exportStem, normalizeFormat } = require('./export');
+const { exportStem, exportMergedStems, normalizeFormat } = require('./export');
 const { planThreads } = require('./threads');
 const { isCancelError } = require('./run-command');
+const { createPyTorchDnrRunner } = require('./pytorch-runner');
 
 /**
  * @param {object} p
  * @param {string} p.inputPath
- * @param {'speech' | 'music' | 'sfx'} p.component
+ * @param {'speech' | 'music' | 'sfx'} [p.component]
+ * @param {Array<'speech' | 'music' | 'sfx'>} [p.components]
+ * @param {boolean} [p.merge]
  * @param {'standard' | 'fast'} [p.mode]
  * @param {'wav' | 'flac' | 'm4a'} [p.format]
  * @param {string} [p.outputDir] default: the input's folder
@@ -28,12 +31,13 @@ const { isCancelError } = require('./run-command');
  * @param {Function} [p.createRunner] injectable for tests
  */
 async function runSeparationJob({
-    inputPath, component, mode = 'standard', format = 'wav', outputDir, useGpu = false,
+    inputPath, component, components, merge = false, mode = 'standard', format = 'wav', outputDir, useGpu = false, gpuLoad = 'max',
+    runtime = 'onnx', pythonPath = null,
     ffmpegPath, modelsDir, cacheDir, runCommand, checkpoint = () => {},
     onPhase = () => {}, onProgress, log = () => {}, threads, createRunner, overlap,
 }) {
     if (!inputPath || !fs.existsSync(inputPath)) throw new Error('Không tìm thấy file đầu vào.');
-    const plan = resolveJobPlan({ component, mode });
+    const plan = resolveJobPlan({ component, components, mode, merge });
     if (overlap !== undefined) plan.overlap = overlap; // tuning (cli --overlap)
     const def = getStemEngine(plan.engine);
     const modelPath = path.join(modelsDir, def.modelFileName);
@@ -43,11 +47,14 @@ async function runSeparationJob({
 
     onPhase('prepare', { plan, threads: t });
     let separating = false;
+    const runnerFactory = createRunner || (runtime === 'pytorch'
+        ? (mPath, opts) => createPyTorchDnrRunner(mPath, { pythonPath, log: opts && opts.log })
+        : null);
     const separation = await ensureSeparatedStems({
         inputPath, ffmpegPath, modelPath, cacheDir, runCommand, log, checkpoint,
         taskId: crypto.randomBytes(4).toString('hex'),
-        engine: plan.engine, preferGpu: useGpu, createRunner,
-        workers: t.dspWorkers, sessionOptions: t.sessionOptions, overlap: plan.overlap,
+        engine: plan.engine, preferGpu: useGpu, createRunner: runnerFactory,
+        workers: t.dspWorkers, sessionOptions: t.sessionOptions, overlap: plan.overlap, gpuLoad,
         onProgress: (done, total) => {
             if (!separating) {
                 separating = true;
@@ -60,15 +67,27 @@ async function runSeparationJob({
 
     checkpoint();
     onPhase('export', { plan });
-    const outputPath = await exportStem({
-        stemPath: separation.paths[plan.stem],
-        inputPath,
-        outputDir: outputDir || path.dirname(inputPath),
-        tag: COMPONENTS[plan.component].fileTag,
-        format: normalizeFormat(format),
-        ffmpegPath,
-        runCommand,
-    });
+    const targetDir = outputDir || path.dirname(inputPath);
+    const normFormat = normalizeFormat(format);
+    const outputPath = plan.merge && plan.stems.length > 1
+        ? await exportMergedStems({
+            stemPaths: plan.stems.map((s) => separation.paths[s]),
+            inputPath,
+            outputDir: targetDir,
+            tag: plan.tag,
+            format: normFormat,
+            ffmpegPath,
+            runCommand,
+        })
+        : await exportStem({
+            stemPath: separation.paths[plan.stem],
+            inputPath,
+            outputDir: targetDir,
+            tag: plan.tag,
+            format: normFormat,
+            ffmpegPath,
+            runCommand,
+        });
     const doneAt = Date.now();
     return {
         outputPath,

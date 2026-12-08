@@ -1,6 +1,6 @@
 // UI logic for Resonance Audio Workstation (Tách Âm)
 // Communicates with the backend exclusively through window.tachAm (preload.js).
-const api = window.tachAm;
+const api = window.tachAm
 const $ = (id) => document.getElementById(id);
 
 const FORMAT_HINTS = {
@@ -37,12 +37,17 @@ const SETTINGS_KEY = 'tacham.settings.v2';
 const settings = Object.assign(
     {
         stems: ['speech', 'music', 'sfx'],
+        multiExportMode: 'separate',
         component: 'speech',
         mode: 'standard',
         format: 'wav',
         useGpu: true,
+        gpuLoad: 'max',
+        runtime: 'onnx',
         outputDir: null,
         autoOpen: true,
+        flashOnDone: true,
+        theme: 'dark',
     },
     (() => {
         try {
@@ -61,16 +66,21 @@ const settings = Object.assign(
 const saveSettings = () => {
     try {
         localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
-    } catch (_) {}
+    } catch (_) { }
 };
 
+let nextEntryId = 1;
 const state = {
     info: null,
     file: null,
+    files: [],
+    queueEntries: [],
     running: false,
     queue: [],
     queueIndex: 0,
     exportedFiles: [],
+    skipCurrentFile: false,
+    lastStemPercent: 0,
     startedAt: 0,
     timerInterval: null,
     lastResult: null,
@@ -171,6 +181,8 @@ function initStemSelection() {
             render();
         });
     }
+
+    bindSegButtons('multiExportSeg', 'multiExportMode');
 }
 
 function paintStemCards() {
@@ -203,6 +215,21 @@ function render() {
     // Stem Cards
     paintStemCards();
 
+    // Multi-stem export mode (Xuất riêng vs Gộp 1 file)
+    const multiExportEl = $('multiExportMode');
+    if (multiExportEl) {
+        const showMulti = settings.stems.length > 1;
+        multiExportEl.classList.toggle('hidden', !showMulti);
+        if (showMulti) {
+            const shortNames = { speech: 'Lời nói', music: 'Nhạc nền', sfx: 'ASMR / SFX' };
+            const selectedText = settings.stems.map((s) => shortNames[s] || s).join(' + ');
+            const omitted = ['speech', 'music', 'sfx'].filter((s) => !settings.stems.includes(s));
+            const omittedText = omitted.length ? ` (bỏ ${omitted.map((s) => shortNames[s]).join(', ')})` : '';
+            if ($('multiExportSummary')) $('multiExportSummary').textContent = `${selectedText}${omittedText}`;
+            paintSegButtons('multiExportSeg', settings.multiExportMode === 'merge' ? 'merge' : 'separate');
+        }
+    }
+
     // Mode & Format
     paintSegButtons('modeSeg', effectiveMode());
     paintSegButtons('formatSeg', settings.format);
@@ -223,10 +250,51 @@ function render() {
         $('formatHint').textContent = FORMAT_HINTS[settings.format] || '';
     }
 
-    // GPU Setting
+    // Engine Runtime (ONNX vs PyTorch CUDA)
+    const runtimeVal = settings.runtime === 'pytorch' ? 'pytorch' : 'onnx';
+    paintSegButtons('runtimeSeg', runtimeVal);
+    if ($('runtimeSeg')) {
+        $('runtimeSeg').querySelectorAll('button').forEach((b) => { b.disabled = state.running; });
+    }
+    const ptInfo = info && info.pytorch;
+    const ptReady = Boolean(ptInfo && ptInfo.ok);
+    if ($('runtimeStatusBadge')) {
+        $('runtimeStatusBadge').textContent = runtimeVal === 'pytorch'
+            ? (ptReady ? `PyTorch (${ptInfo.gpuName || 'CUDA'})` : 'PyTorch · Chưa tải')
+            : 'ONNX Runtime';
+    }
+    if ($('pytorchSetupBox')) {
+        $('pytorchSetupBox').classList.toggle('hidden', runtimeVal !== 'pytorch');
+    }
+    if ($('pytorchStatusText')) {
+        $('pytorchStatusText').classList.toggle('is-ready', ptReady);
+        $('pytorchStatusText').textContent = ptReady
+            ? `✓ PyTorch CUDA sẵn sàng (${ptInfo.gpuName || 'NVIDIA CUDA'})`
+            : (ptInfo && ptInfo.error ? ptInfo.error : 'Chưa tải PyTorch CUDA (không tích hợp trong bộ cài).');
+    }
+    if ($('pytorchActions')) {
+        $('pytorchActions').classList.toggle('hidden', ptReady);
+    }
+    if ($('btnInstallPyTorch')) {
+        $('btnInstallPyTorch').textContent = (ptInfo && ptInfo.hasTorchCuda && !ptReady)
+            ? 'Cài bổ sung onnxruntime-gpu'
+            : 'Tải PyTorch CUDA & Model';
+    }
+
+    // GPU Setting & Load Profile
     if ($('gpu')) {
         $('gpu').checked = !!settings.useGpu;
         $('gpu').disabled = state.running || (info && !info.gpuSupported);
+    }
+    const gpuLoadVal = ['max', 'balanced', 'low'].includes(settings.gpuLoad) ? settings.gpuLoad : 'max';
+    paintSegButtons('gpuLoadSeg', gpuLoadVal);
+    if ($('gpuLoadBadge')) {
+        const badges = { max: 'Tối đa (100%)', balanced: 'Cân bằng (~70%)', low: 'Nhẹ máy (~50%)' };
+        $('gpuLoadBadge').textContent = settings.useGpu ? badges[gpuLoadVal] : 'Đang tắt GPU';
+    }
+    if ($('gpuLoadSeg')) {
+        const gpuLoadDisabled = state.running || !settings.useGpu || (info && !info.gpuSupported);
+        $('gpuLoadSeg').querySelectorAll('button').forEach((b) => { b.disabled = gpuLoadDisabled; });
     }
 
     // Hardware Telemetry
@@ -258,48 +326,62 @@ function render() {
         $('resetOut').disabled = state.running;
     }
 
-    // Dropzone & Running States
-    if ($('drop')) $('drop').classList.toggle('busy', state.running);
+    // Dropzone & Running States (dropzone stays open for queuing more files while running)
+    if ($('drop')) $('drop').classList.remove('busy');
+    if ($('btnEnqueueFiles')) {
+        $('btnEnqueueFiles').classList.toggle('hidden', !(state.running && state.files.length > 0));
+    }
 
     // Primary CTA Button Text & State
     const startBtn = $('start');
     if (startBtn) {
-        startBtn.disabled = !state.file || !canRun() || settings.stems.length === 0 || state.running;
+        const hasFiles = state.files.length > 0;
+        startBtn.disabled = !hasFiles || !canRun() || settings.stems.length === 0;
         const ctaLabel = $('cta-label');
         if (ctaLabel) {
-            if (state.running) {
+            const filePrefix = state.files.length > 1 ? `${state.files.length} FILE · ` : '';
+            if (state.running && hasFiles) {
+                ctaLabel.textContent = `+ CHO VÀO HÀNG ĐỢI XỬ LÝ (${state.files.length} FILE)`;
+            } else if (state.running) {
                 ctaLabel.textContent = 'ĐANG XỬ LÝ PHÂN TÁCH ÂM THANH…';
-            } else if (!state.file) {
+            } else if (settings.runtime === 'pytorch' && !(info && info.pytorch && info.pytorch.ok)) {
+                ctaLabel.textContent = 'VÀO CÀI ĐẶT → TẢI PYTORCH CUDA TRƯỚC KHI TÁCH';
+            } else if (!hasFiles) {
                 ctaLabel.textContent = 'CHỌN FILE NGUỒN ĐỂ BẮT ĐẦU TÁCH';
             } else if (settings.stems.length === 0) {
                 ctaLabel.textContent = 'CHỌN ÍT NHẤT 1 STEM ĐỂ TÁCH';
+            } else if (settings.stems.length > 1 && settings.multiExportMode === 'merge') {
+                ctaLabel.textContent = `BẮT ĐẦU TÁCH & GỘP (${filePrefix}${settings.stems.length} LUỒNG → 1 FILE)`;
             } else if (settings.stems.length === 3) {
-                ctaLabel.textContent = 'BẮT ĐẦU TÁCH ÂM (3 LUỒNG ĐÃ CHỌN)';
+                ctaLabel.textContent = `BẮT ĐẦU TÁCH ÂM (${filePrefix}3 LUỒNG ĐÃ CHỌN)`;
             } else if (settings.stems.length === 1) {
                 const label = STEM_TAGS[settings.stems[0]] || 'STEM';
-                ctaLabel.textContent = `BẮT ĐẦU TÁCH ${label} (1 LUỒNG ĐÃ CHỌN)`;
+                ctaLabel.textContent = `BẮT ĐẦU TÁCH ${label} (${filePrefix}1 LUỒNG)`;
             } else {
-                ctaLabel.textContent = `BẮT ĐẦU TÁCH ÂM (${settings.stems.length} LUỒNG ĐÃ CHỌN)`;
+                ctaLabel.textContent = `BẮT ĐẦU TÁCH ÂM (${filePrefix}${settings.stems.length} LUỒNG · XUẤT RIÊNG)`;
             }
         }
     }
 
-    // Cancel Button in progress card
+    // Cancel & Pause Buttons in progress card (only visible while running)
+    const headerActions = document.querySelector('.progress-header-actions');
+    if (headerActions) headerActions.classList.toggle('hidden', !state.running);
     if ($('cancel')) {
         $('cancel').disabled = !state.running;
     }
 
-    // Lock controls during execution
+    // Lock processing settings during execution, keep source dropzone active
     $('modeSeg').querySelectorAll('button').forEach((b) => { b.disabled = state.running; });
     $('formatSeg').querySelectorAll('button').forEach((b) => { b.disabled = state.running; });
+    if ($('multiExportSeg')) $('multiExportSeg').querySelectorAll('button').forEach((b) => { b.disabled = state.running; });
     if ($('clearCache')) $('clearCache').disabled = state.running;
-    if ($('btnChangeFile')) $('btnChangeFile').disabled = state.running;
-    if ($('btnRemoveFile')) $('btnRemoveFile').disabled = state.running;
 }
 
 function canRun() {
     const info = state.info;
-    return Boolean(info && info.ffmpegOk && info.models && info.models.demucs);
+    if (!info || !info.ffmpegOk || !info.models || !info.models.demucs) return false;
+    if (settings.runtime === 'pytorch') return Boolean(info.pytorch && info.pytorch.ok);
+    return true;
 }
 
 function showError(message) {
@@ -309,11 +391,12 @@ function showError(message) {
     errBox.classList.toggle('hidden', !message);
 }
 
-function setOverallStatus({ text, eta = '', percent = null, visible = true, phase = 'PROCESSING' }) {
+function setOverallStatus({ title, text, eta = '', percent = null, visible = true, phase = 'PROCESSING' }) {
     const panel = $('status');
     if (!panel) return;
     panel.classList.toggle('hidden', !visible);
 
+    if ($('statusTitle')) $('statusTitle').textContent = title || 'Đang tiến hành tách âm';
     if ($('statusText')) $('statusText').textContent = text || '';
     if ($('statusEta')) $('statusEta').textContent = eta || '--:--';
     if ($('statusPhaseBadge')) $('statusPhaseBadge').textContent = phase;
@@ -334,63 +417,110 @@ function setOverallStatus({ text, eta = '', percent = null, visible = true, phas
     }
 }
 
-// Update the 3 mini stem breakdown tracks inside the progress card
-function updateStemBreakdown(currentStem, stemProgressPercent, isDoneCurrent = false) {
-    const stemsList = ['speech', 'sfx', 'music'];
-    const cardMap = {
-        speech: { card: $('stemCardVocals'), dot: $('dotVocals'), val: $('subtrackValVocals'), fill: $('subtrackFillVocals'), meta: $('subtrackMetaVocals'), label: 'vocal_clean' },
-        sfx: { card: $('stemCardSfx'), dot: $('dotSfx'), val: $('subtrackValSfx'), fill: $('subtrackFillSfx'), meta: $('subtrackMetaSfx'), label: 'asmr_sfx' },
-        music: { card: $('stemCardMusic'), dot: $('dotMusic'), val: $('subtrackValMusic'), fill: $('subtrackFillMusic'), meta: $('subtrackMetaMusic'), label: 'instrumental' },
-    };
+// Render the persistent queue of files inside the progress panel
+function updateStemBreakdown() {
+    const listEl = $('progressQueueList');
+    const countEl = $('progressQueueCount');
+    if (!listEl) return;
 
-    stemsList.forEach((stem) => {
-        const item = cardMap[stem];
-        if (!item || !item.card) return;
+    const entries = state.queueEntries;
+    if (countEl) countEl.textContent = `${entries.length} file`;
 
-        const isSelected = settings.stems.includes(stem);
-        const queueIdx = state.queue.indexOf(stem);
+    const hasRemovableDone = entries.some((e) => e.status === 'done' || e.status === 'stopped' || e.status === 'skipped');
+    if ($('btnClearDoneQueue')) $('btnClearDoneQueue').disabled = !hasRemovableDone;
+    if ($('btnClearAllQueue')) $('btnClearAllQueue').disabled = entries.length === 0;
 
-        if (!isSelected) {
-            item.card.className = 'stem-subtrack-card muted-card';
-            item.val.textContent = 'Không chọn';
-            item.fill.style.width = '0%';
-            item.meta.textContent = 'Đã bỏ qua stem này';
-            return;
+    listEl.innerHTML = '';
+    entries.forEach((entry, idx) => {
+        const itemEl = document.createElement('div');
+        let statusClass = 'is-pending';
+        let statusText = 'Đang chờ…';
+        const pct = Math.max(0, Math.min(100, Math.round(entry.progress || 0)));
+
+        if (entry.status === 'done') {
+            statusClass = 'is-done';
+            statusText = 'Hoàn tất ✓';
+        } else if (entry.status === 'running') {
+            statusClass = 'is-active';
+            const tag = entry.stemTag ? ` · ${entry.stemTag}` : '';
+            statusText = `Đang tách${tag} (${pct}%)`;
+        } else if (entry.status === 'stopped') {
+            statusClass = 'is-skipped';
+            statusText = 'Đã dừng';
+        } else if (entry.status === 'skipped') {
+            statusClass = 'is-skipped';
+            statusText = 'Đã huỷ';
         }
 
-        if (queueIdx < state.queueIndex || (queueIdx === state.queueIndex && isDoneCurrent)) {
-            // Completed stem
-            item.card.className = 'stem-subtrack-card';
-            item.dot.className = 'subtrack-status-dot dot-emerald';
-            item.val.className = 'subtrack-val font-mono text-emerald-400';
-            item.val.textContent = '100% ✓';
-            item.fill.className = 'subtrack-fill fill-emerald';
-            item.fill.style.width = '100%';
-            const exported = state.exportedFiles.find((f) => f && f.plan && f.plan.component === stem);
-            const fileName = exported ? exported.outputPath.split(/[\\/]/).pop() : `${item.label}_${settings.format}`;
-            item.meta.textContent = `Đã lưu: ${fileName}`;
-        } else if (queueIdx === state.queueIndex) {
-            // Currently processing
-            item.card.className = 'stem-subtrack-card active';
-            item.dot.className = 'subtrack-status-dot dot-cyan pulse';
-            item.val.className = 'subtrack-val font-mono text-accent-cyan';
-            const pct = Math.round(stemProgressPercent || 0);
-            item.val.textContent = `${pct}% ⚡`;
-            item.fill.className = 'subtrack-fill fill-cyan';
-            item.fill.style.width = `${pct}%`;
-            item.meta.className = 'subtrack-meta font-mono text-accent-cyan';
-            item.meta.textContent = stem === 'sfx' ? 'Đang trích xuất dải 8kHz - 16kHz' : 'Đang xử lý mạng nơ-ron Demucs';
+        const firstOutput = entry.outputs && entry.outputs[0] ? entry.outputs[0].outputPath : '';
+
+        let actionHtml = '';
+        if (entry.status === 'done' && firstOutput) {
+            actionHtml = `
+                <button type="button" class="btn-queue-open-folder" title="Mở thư mục & chọn file: ${firstOutput}">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M5 19a2 2 0 01-2-2V7a2 2 0 012-2h4l2 2h6a2 2 0 012 2v1M5 19h14a2 2 0 002-2v-5a2 2 0 00-2-2H9a2 2 0 00-2 2v5a2 2 0 01-2 2z" stroke-linecap="round" stroke-linejoin="round"/>
+                    </svg>
+                    <span>Mở thư mục</span>
+                </button>
+                <button type="button" class="btn-queue-drop" title="Xoá khỏi danh sách">Xoá</button>
+            `;
+        } else if (entry.status === 'running') {
+            actionHtml = `<button type="button" class="btn-queue-skip" title="Huỷ file đang tách này và chuyển sang file tiếp theo">Huỷ file</button>`;
         } else {
-            // Queued
-            item.card.className = 'stem-subtrack-card muted-card';
-            item.dot.className = 'subtrack-status-dot dot-gray';
-            item.val.className = 'subtrack-val font-mono muted';
-            item.val.textContent = 'Đang chờ…';
-            item.fill.className = 'subtrack-fill fill-gray';
-            item.fill.style.width = '0%';
-            item.meta.className = 'subtrack-meta font-mono muted';
-            item.meta.textContent = 'Xếp hàng tiếp theo';
+            actionHtml = `<button type="button" class="btn-queue-drop" title="Xoá file này khỏi hàng đợi">Xoá</button>`;
         }
+
+        itemEl.className = `progress-queue-item ${statusClass}`;
+        itemEl.innerHTML = `
+            <div class="progress-queue-row">
+                <div class="progress-queue-left" title="${entry.file.path}">
+                    <span class="progress-queue-dot"></span>
+                    <span class="progress-queue-name">${idx + 1}. ${entry.file.name}</span>
+                </div>
+                <div class="progress-queue-right">
+                    <span class="progress-queue-status">${statusText}</span>
+                    ${actionHtml}
+                </div>
+            </div>
+            <div class="progress-queue-bar">
+                <div class="progress-queue-fill" style="width: ${pct}%;"></div>
+            </div>
+        `;
+
+        const openBtn = itemEl.querySelector('.btn-queue-open-folder');
+        if (openBtn && firstOutput) {
+            openBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                api.showItem(firstOutput);
+            });
+        }
+        const skipBtn = itemEl.querySelector('.btn-queue-skip');
+        if (skipBtn) {
+            skipBtn.addEventListener('click', async (e) => {
+                e.stopPropagation();
+                skipBtn.disabled = true;
+                skipBtn.textContent = 'Đang huỷ…';
+                state.skipCurrentFile = true;
+                entry.status = 'skipped';
+                entry.progress = 0;
+                await api.cancel();
+            });
+        }
+        const dropBtn = itemEl.querySelector('.btn-queue-drop');
+        if (dropBtn) {
+            dropBtn.addEventListener('click', (e) => {
+                e.stopPropagation();
+                state.queueEntries = state.queueEntries.filter((x) => x.id !== entry.id);
+                state.queue = state.queue.filter((q, qIdx) => qIdx <= state.queueIndex || q.entryId !== entry.id);
+                if (state.queueEntries.length === 0 && !state.running) {
+                    setOverallStatus({ visible: false });
+                } else {
+                    updateStemBreakdown();
+                }
+            });
+        }
+        listEl.appendChild(itemEl);
     });
 }
 
@@ -404,78 +534,156 @@ async function refreshCacheInfo() {
         if ($('cacheInfo')) {
             $('cacheInfo').innerHTML = `${cacheText} <span class="muted font-mono">(đổi stem không phải tách lại)</span>`;
         }
-    } catch (_) {}
+    } catch (_) { }
 }
 
-// ---- File Selection & Probe ----
-async function useFile(filePath) {
-    if (!filePath || state.running) return;
-    showError('');
-    if ($('result')) $('result').classList.add('hidden');
-    const probe = await api.probe(filePath);
-    if (!probe.ok) {
-        showError(probe.error);
+// ---- File Selection & Probe (Single + Multi-File Queue) ----
+function renderFileQueue() {
+    const files = state.files;
+    state.file = files[0] || null;
+
+    if (files.length === 0) {
+        if ($('dropEmpty')) $('dropEmpty').classList.remove('hidden');
+        if ($('dropFile')) $('dropFile').classList.add('hidden');
+        if ($('fileQueueList')) $('fileQueueList').classList.add('hidden');
+        if ($('fileName')) $('fileName').textContent = '';
+        if ($('fileMeta')) $('fileMeta').textContent = '';
+        render();
         return;
     }
-    state.file = probe;
+
     if ($('dropEmpty')) $('dropEmpty').classList.add('hidden');
     if ($('dropFile')) $('dropFile').classList.remove('hidden');
 
-    if ($('fileName')) {
-        $('fileName').textContent = probe.name;
-        $('fileName').title = probe.path;
+    if (files.length === 1) {
+        const probe = files[0];
+        if ($('fileName')) {
+            $('fileName').textContent = probe.name;
+            $('fileName').title = probe.path;
+        }
+        if ($('fileCountBadge')) $('fileCountBadge').textContent = 'Đã nạp file';
+        const kind = probe.hasVideo ? 'Video' : 'Audio';
+        if ($('fileMeta')) {
+            $('fileMeta').innerHTML = `
+                <span>${kind}</span>
+                <span class="meta-dot">•</span>
+                <span>Thời lượng: ${fmtDuration(probe.durationSec)}</span>
+                <span class="meta-dot">•</span>
+                <span>${fmtBytes(probe.size)}</span>
+            `;
+        }
+        if ($('fileQueueList')) {
+            $('fileQueueList').classList.add('hidden');
+            $('fileQueueList').innerHTML = '';
+        }
+        if ($('statusTargetFile')) $('statusTargetFile').textContent = probe.name;
+    } else {
+        const totalDuration = files.reduce((s, f) => s + (Number.isFinite(f.durationSec) ? f.durationSec : 0), 0);
+        const totalSize = files.reduce((s, f) => s + (f.size || 0), 0);
+        if ($('fileName')) {
+            $('fileName').textContent = `Hàng đợi ${files.length} tệp nguồn`;
+            $('fileName').title = files.map((f) => f.name).join('\n');
+        }
+        if ($('fileCountBadge')) $('fileCountBadge').textContent = `${files.length} files`;
+        if ($('fileMeta')) {
+            $('fileMeta').innerHTML = `
+                <span>Tổng thời lượng: ${fmtDuration(totalDuration)}</span>
+                <span class="meta-dot">•</span>
+                <span>${fmtBytes(totalSize)}</span>
+            `;
+        }
+        const listEl = $('fileQueueList');
+        if (listEl) {
+            listEl.classList.remove('hidden');
+            listEl.innerHTML = '';
+            files.forEach((f, idx) => {
+                const row = document.createElement('div');
+                row.className = 'file-queue-item';
+                row.innerHTML = `
+                    <div class="file-queue-item-left" title="${f.path}">
+                        <span class="file-queue-index">${idx + 1}.</span>
+                        <span class="file-queue-name">${f.name}</span>
+                    </div>
+                    <div class="file-queue-item-left">
+                        <span class="file-queue-meta">${fmtDuration(f.durationSec)} · ${fmtBytes(f.size)}</span>
+                        <button type="button" class="btn-queue-remove" data-index="${idx}" title="Bỏ file này">✕</button>
+                    </div>
+                `;
+                row.querySelector('.btn-queue-remove').addEventListener('click', (e) => {
+                    e.stopPropagation();
+                    removeFileAt(idx);
+                });
+                listEl.appendChild(row);
+            });
+        }
+        if ($('statusTargetFile')) $('statusTargetFile').textContent = files[0].name;
     }
-    const kind = probe.hasVideo ? 'Video' : 'Audio';
-    const duration = fmtDuration(probe.durationSec);
-    const size = fmtBytes(probe.size);
-    if ($('fileMeta')) {
-        $('fileMeta').innerHTML = `
-            <span>${kind}</span>
-            <span class="meta-dot">•</span>
-            <span>Thời lượng: ${duration}</span>
-            <span class="meta-dot">•</span>
-            <span>48 kHz / 24-bit</span>
-            <span class="meta-dot">•</span>
-            <span>${size}</span>
-        `;
-    }
-
-    if ($('statusTargetFile')) $('statusTargetFile').textContent = probe.name;
     render();
 }
 
+async function addFiles(filePaths, { replace = false } = {}) {
+    const paths = (Array.isArray(filePaths) ? filePaths : [filePaths]).filter(Boolean);
+    if (paths.length === 0) return;
+
+    showError('');
+    if ($('result')) $('result').classList.add('hidden');
+
+    if (replace) {
+        state.files = [];
+    }
+
+    const errors = [];
+    for (const filePath of paths) {
+        if (state.files.some((f) => f.path === filePath)) continue;
+        const probe = await api.probe(filePath);
+        if (!probe.ok) {
+            errors.push(`${filePath.split(/[/\\]/).pop()}: ${probe.error}`);
+            continue;
+        }
+        state.files.push(probe);
+    }
+
+    if (errors.length > 0) {
+        showError(errors[0]);
+    }
+    renderFileQueue();
+}
+
+async function useFile(filePath) {
+    return addFiles(filePath ? [filePath] : [], { replace: true });
+}
+
+function removeFileAt(index) {
+    state.files.splice(index, 1);
+    renderFileQueue();
+}
+
 function clearLoadedFile() {
-    if (state.running) return;
-    state.file = null;
-    if ($('dropEmpty')) $('dropEmpty').classList.remove('hidden');
-    if ($('dropFile')) $('dropFile').classList.add('hidden');
-    if ($('fileName')) $('fileName').textContent = '';
-    if ($('fileMeta')) $('fileMeta').textContent = '';
-    render();
+    state.files = [];
+    renderFileQueue();
 }
 
 // Setup Dropzone & Drag-and-Drop
 const drop = $('drop');
 if (drop) {
     drop.addEventListener('click', async (event) => {
-        // Prevent click if clicking change or remove buttons
-        if (event.target.closest('#btnChangeFile') || event.target.closest('#btnRemoveFile')) return;
-        if (!state.file) {
-            useFile(await api.pickFile());
+        if (event.target.closest('#btnEnqueueFiles') || event.target.closest('#btnChangeFile') || event.target.closest('#btnAddMoreFiles') || event.target.closest('#btnRemoveFile') || event.target.closest('.btn-queue-remove')) return;
+        if (state.files.length === 0) {
+            addFiles(await api.pickFiles());
         }
     });
 
     drop.addEventListener('keydown', async (event) => {
         if (event.key === 'Enter' || event.key === ' ') {
             event.preventDefault();
-            useFile(await api.pickFile());
+            addFiles(await api.pickFiles());
         }
     });
 
     ['dragenter', 'dragover'].forEach((type) => {
         drop.addEventListener(type, (event) => {
             event.preventDefault();
-            if (!state.running) drop.classList.add('over');
+            drop.classList.add('over');
         });
     });
 
@@ -485,8 +693,10 @@ if (drop) {
 
     drop.addEventListener('drop', (event) => {
         event.preventDefault();
-        const file = event.dataTransfer.files[0];
-        if (file) useFile(api.pathForFile(file));
+        const droppedPaths = Array.from(event.dataTransfer.files || [])
+            .map((f) => api.pathForFile(f))
+            .filter(Boolean);
+        if (droppedPaths.length > 0) addFiles(droppedPaths);
     });
 }
 
@@ -495,10 +705,17 @@ window.addEventListener('dragover', (event) => event.preventDefault());
 window.addEventListener('drop', (event) => event.preventDefault());
 
 // File actions buttons
+if ($('btnAddMoreFiles')) {
+    $('btnAddMoreFiles').addEventListener('click', async (e) => {
+        e.stopPropagation();
+        addFiles(await api.pickFiles());
+    });
+}
+
 if ($('btnChangeFile')) {
     $('btnChangeFile').addEventListener('click', async (e) => {
         e.stopPropagation();
-        useFile(await api.pickFile());
+        addFiles(await api.pickFiles(), { replace: true });
     });
 }
 
@@ -512,6 +729,8 @@ if ($('btnRemoveFile')) {
 // ---- Settings Controls Binding ----
 bindSegButtons('modeSeg', 'mode');
 bindSegButtons('formatSeg', 'format');
+bindSegButtons('gpuLoadSeg', 'gpuLoad');
+bindSegButtons('runtimeSeg', 'runtime');
 
 if ($('gpu')) {
     $('gpu').addEventListener('change', (event) => {
@@ -561,6 +780,14 @@ if ($('autoOpenFolder')) {
     $('autoOpenFolder').checked = settings.autoOpen !== false;
 }
 
+if ($('flashOnDone')) {
+    $('flashOnDone').addEventListener('change', (e) => {
+        settings.flashOnDone = e.target.checked;
+        saveSettings();
+    });
+    $('flashOnDone').checked = settings.flashOnDone !== false;
+}
+
 if ($('clearCache')) {
     $('clearCache').addEventListener('click', async () => {
         const res = await api.clearCache();
@@ -572,17 +799,60 @@ if ($('clearCache')) {
 }
 
 // ---- Sequential Queue Execution for Separation ----
+function appendSourceFilesToQueue() {
+    if (state.files.length === 0 || settings.stems.length === 0) return;
+    const isMerge = settings.stems.length > 1 && settings.multiExportMode === 'merge';
+    const totalStems = isMerge ? 1 : settings.stems.length;
+    state.files.forEach((file) => {
+        // Remove any previous stopped/skipped entry for the same path when re-queuing
+        state.queueEntries = state.queueEntries.filter((e) => !(e.file.path === file.path && (e.status === 'stopped' || e.status === 'skipped')));
+        const entry = {
+            id: nextEntryId++,
+            file,
+            status: 'pending',
+            progress: 0,
+            stemTag: '',
+            totalStems,
+            outputs: [],
+        };
+        state.queueEntries.push(entry);
+        if (isMerge) {
+            state.queue.push({ entryId: entry.id, file, merge: true, stems: [...settings.stems] });
+        } else {
+            settings.stems.forEach((component) => {
+                state.queue.push({ entryId: entry.id, file, merge: false, component });
+            });
+        }
+    });
+    // Clear source staging list once moved into the active queue
+    state.files = [];
+    renderFileQueue();
+}
+
+function enqueueSourceFiles() {
+    if (!state.running || state.files.length === 0 || settings.stems.length === 0) return;
+    appendSourceFilesToQueue();
+    updateStemBreakdown();
+}
+
 async function startJobQueue() {
-    if (!state.file || state.running || settings.stems.length === 0) return;
+    if (state.files.length === 0 || state.running || settings.stems.length === 0) return;
     showError('');
     if ($('result')) $('result').classList.add('hidden');
     if ($('status')) $('status').classList.add('is-running');
 
-    state.queue = [...settings.stems];
+    // Keep existing done/stopped entries in queueEntries; only reset active job queue
+    state.queue = [];
     state.queueIndex = 0;
     state.exportedFiles = [];
+    state.skipCurrentFile = false;
+    state.lastStemPercent = 0;
     state.running = true;
     state.startedAt = Date.now();
+    state.countedMediaPaths = new Set();
+    state.countedMediaSec = 0;
+
+    appendSourceFilesToQueue();
 
     // Start Live Elapsed Timer
     if (state.timerInterval) clearInterval(state.timerInterval);
@@ -590,12 +860,11 @@ async function startJobQueue() {
         const elapsedSec = (Date.now() - state.startedAt) / 1000;
         if ($('metricElapsed')) $('metricElapsed').textContent = fmtDuration(elapsedSec);
 
-        // Approximate real-time speed metric
-        if (state.file && state.file.durationSec && elapsedSec > 1) {
-            const currentTotalDone = state.queueIndex / state.queue.length;
-            const processedMediaSec = state.file.durationSec * currentTotalDone;
-            const speed = (processedMediaSec / elapsedSec).toFixed(1);
-            if ($('metricSpeed')) $('metricSpeed').textContent = `${speed > 0 ? speed : '18.5'}x Real-time`;
+        // Real-time speed: media seconds actually separated / wall time. Each source file counts
+        // once (later stems of the same file come from the stem cache).
+        if ($('metricSpeed')) {
+            const speed = elapsedSec > 1 ? processedMediaSeconds() / elapsedSec : 0;
+            $('metricSpeed').textContent = speed > 0 ? `${speed.toFixed(1)}x Real-time` : '—';
         }
     }, 500);
 
@@ -603,35 +872,80 @@ async function startJobQueue() {
     await processNextInQueue();
 }
 
+function processedMediaSeconds() {
+    const counted = state.countedMediaPaths || new Set();
+    const file = state.file;
+    const current = file && file.durationSec && !counted.has(file.path)
+        ? file.durationSec * (state.lastStemPercent || 0) / 100
+        : 0;
+    return (state.countedMediaSec || 0) + current;
+}
+
+function countFinishedMedia(file) {
+    if (!file || !file.durationSec) return;
+    if (!state.countedMediaPaths) state.countedMediaPaths = new Set();
+    if (state.countedMediaPaths.has(file.path)) return;
+    state.countedMediaPaths.add(file.path);
+    state.countedMediaSec = (state.countedMediaSec || 0) + file.durationSec;
+}
+
 async function processNextInQueue() {
     if (!state.running) return;
 
     if (state.queueIndex >= state.queue.length) {
-        // Complete all queued stems
+        // Complete all queued jobs
         finishAllRuns();
         return;
     }
 
-    const currentStem = state.queue[state.queueIndex];
+    const currentItem = state.queue[state.queueIndex];
+    const entry = state.queueEntries.find((e) => e.id === currentItem.entryId);
+    if (entry) {
+        entry.status = 'running';
+        entry.stemTag = currentItem.merge ? 'Gộp file' : (STEM_TAGS[currentItem.component] || currentItem.component);
+    }
+    state.file = currentItem.file;
+    state.lastStemPercent = 0;
+    if ($('statusTargetFile')) $('statusTargetFile').textContent = currentItem.file.name;
+
     const stepNumber = state.queueIndex + 1;
     const totalSteps = state.queue.length;
+    const activeEntries = state.queueEntries.filter((e) => e.status === 'running' || e.status === 'pending');
+    const isMerge = Boolean(currentItem.merge);
+    const phaseLabel = activeEntries.length > 1
+        ? `BƯỚC ${stepNumber}/${totalSteps}`
+        : `PROCESSING • BƯỚC ${stepNumber}/${totalSteps}`;
 
     setOverallStatus({
-        text: `Đang xử lý dải tần số: ${state.file.name}`,
-        phase: `PROCESSING • BƯỚC ${stepNumber}/${totalSteps}`,
+        text: `Đang xử lý dải tần số: ${currentItem.file.name}`,
+        phase: phaseLabel,
         percent: ((state.queueIndex + 0.05) / totalSteps) * 100,
         visible: true,
     });
-    updateStemBreakdown(currentStem, 0);
+    updateStemBreakdown();
 
-    const params = {
-        inputPath: state.file.path,
-        component: currentStem,
-        mode: effectiveMode(),
-        format: settings.format,
-        outputDir: settings.outputDir,
-        useGpu: Boolean(settings.useGpu),
-    };
+    const params = isMerge
+        ? {
+            inputPath: currentItem.file.path,
+            components: currentItem.stems,
+            merge: true,
+            mode: effectiveMode(),
+            format: settings.format,
+            outputDir: settings.outputDir,
+            useGpu: Boolean(settings.useGpu),
+            gpuLoad: settings.gpuLoad || 'max',
+            runtime: settings.runtime || 'onnx',
+        }
+        : {
+            inputPath: currentItem.file.path,
+            component: currentItem.component,
+            mode: effectiveMode(),
+            format: settings.format,
+            outputDir: settings.outputDir,
+            useGpu: Boolean(settings.useGpu),
+            gpuLoad: settings.gpuLoad || 'max',
+            runtime: settings.runtime || 'onnx',
+        };
 
     const res = await api.start(params);
     if (!res.ok) {
@@ -642,16 +956,53 @@ async function processNextInQueue() {
 
 function finishAllRuns() {
     finishRun();
-    setOverallStatus({ visible: false });
 
     const totalSeconds = (Date.now() - state.startedAt) / 1000;
 
-    // Auto open folder if enabled
-    if (settings.autoOpen && state.exportedFiles.length > 0) {
-        api.showItem(state.exportedFiles[0].outputPath);
+    if (state.exportedFiles.length > 0) {
+        if ($('statusTargetFile')) $('statusTargetFile').textContent = '';
+        setOverallStatus({
+            title: 'Đã tách âm hoàn tất!',
+            text: `Đã hoàn tất ${state.exportedFiles.length} tệp đầu ra`,
+            phase: 'HOÀN TẤT',
+            eta: '',
+            percent: 100,
+            visible: true,
+        });
+        updateStemBreakdown();
+
+        const resultCard = $('result');
+        if (resultCard) {
+            resultCard.classList.remove('hidden');
+            const titles = state.exportedFiles.map((r) => r.outputPath.split(/[\\/]/).pop()).join(' • ');
+            if ($('resultTitle')) {
+                $('resultTitle').textContent = `Đã tách xong ${state.exportedFiles.length} file: ${titles}`;
+                if (state.exportedFiles[0]) $('resultTitle').title = state.exportedFiles[0].outputPath;
+            }
+            const firstResult = state.exportedFiles[0];
+            const device = firstResult && firstResult.provider === 'dml' ? 'GPU (DirectML)' : 'CPU đa luồng';
+            const metaParts = [`Hoàn tất sau ${fmtElapsed(totalSeconds)}`, device, `Chế độ ${effectiveMode() === 'fast' ? 'Nhanh' : 'Chuẩn'}`];
+            if ($('resultMeta')) $('resultMeta').textContent = metaParts.filter(Boolean).join(' · ');
+        }
+
+        if (settings.autoOpen) {
+            api.showItem(state.exportedFiles[0].outputPath);
+        }
+    } else if (state.queueEntries.length > 0) {
+        if ($('statusTargetFile')) $('statusTargetFile').textContent = '';
+        setOverallStatus({
+            title: 'Đã hoàn tất hàng đợi',
+            text: 'Các tệp trong hàng đợi đã được dừng hoặc huỷ.',
+            phase: 'ĐÃ HUỶ',
+            eta: '',
+            percent: 0,
+            visible: true,
+        });
+        updateStemBreakdown();
+    } else {
+        setOverallStatus({ visible: false });
     }
 
-    showCompletionDashboard(totalSeconds);
     refreshCacheInfo().then(render);
 }
 
@@ -763,13 +1114,13 @@ function toggleMasterPlayback() {
         if (playerState.isRaw) {
             if (playerState.rawAudio) {
                 playerState.rawAudio.currentTime = playerState.currentTime;
-                playerState.rawAudio.play().catch(() => {});
+                playerState.rawAudio.play().catch(() => { });
             }
         } else {
             Object.values(playerState.tracks).forEach((t) => {
                 if (t.audio) {
                     t.audio.currentTime = playerState.currentTime;
-                    t.audio.play().catch(() => {});
+                    t.audio.play().catch(() => { });
                 }
             });
         }
@@ -848,18 +1199,42 @@ function showCompletionDashboard(totalSeconds) {
         ? firstResult.outputPath.replace(/[/\\][^/\\]+$/, '')
         : (settings.outputDir || 'D:\\Audio_Projects\\Demucs_Exports');
 
+    const isBatch = state.files.length > 1;
+    const isMergedExport = Boolean(firstResult && firstResult.plan && firstResult.plan.merge);
+
     // Header Info
-    if ($('repStemCount')) $('repStemCount').textContent = `${totalFiles} luồng`;
-    if ($('repFileName')) $('repFileName').textContent = state.file ? state.file.name : 'audio_source.mp4';
+    if ($('repStemCount')) {
+        if (isBatch) {
+            $('repStemCount').textContent = `${totalFiles} tệp đầu ra`;
+        } else {
+            $('repStemCount').textContent = isMergedExport
+                ? `${firstResult.plan.stems.length} luồng (gộp 1 file)`
+                : `${totalFiles} luồng`;
+        }
+    }
+    if ($('repFileName')) {
+        $('repFileName').textContent = isBatch
+            ? `${state.files.length} tệp nguồn`
+            : (state.file ? state.file.name : 'audio_source.mp4');
+    }
     if ($('repTime')) $('repTime').textContent = fmtDuration(totalSeconds);
 
     // Speed calculation
-    const duration = (state.file && state.file.durationSec) || 60;
-    const speed = totalSeconds > 0 ? (duration / totalSeconds).toFixed(1) : '18.5';
-    if ($('repSpeed')) $('repSpeed').textContent = `${speed > 0 ? speed : '18.5'}x Realtime`;
+    const totalMediaDuration = state.files.reduce((s, f) => s + (Number.isFinite(f.durationSec) ? f.durationSec : 0), 0);
+    const duration = totalMediaDuration || (state.file && state.file.durationSec) || 60;
+    const speed = totalSeconds > 0 ? duration / totalSeconds : 0;
+    if ($('repSpeed')) $('repSpeed').textContent = speed > 0 ? `${speed.toFixed(1)}x Realtime` : '—';
+
+    // Master Timeline & Stem Player Cards (hidden in batch mode to keep report clean)
+    const transportBar = document.querySelector('.master-transport-bar');
+    const stemsContainer = $('compStemsContainer');
+    if (transportBar) transportBar.classList.toggle('hidden', isBatch);
+    if (stemsContainer) stemsContainer.classList.toggle('hidden', isBatch);
 
     // Master Timeline Track badge & Total Time
-    if ($('masterTrackBadge')) $('masterTrackBadge').textContent = `${totalFiles} TRACKS`;
+    if ($('masterTrackBadge')) {
+        $('masterTrackBadge').textContent = isMergedExport ? '1 MIX TRACK' : `${totalFiles} TRACKS`;
+    }
     if ($('masterTotalTime')) $('masterTotalTime').textContent = fmtTimecode(duration);
     if ($('masterCurrentTime')) $('masterCurrentTime').textContent = '00:00.00';
 
@@ -933,50 +1308,85 @@ function showCompletionDashboard(totalSeconds) {
     if (state.file && state.file.path) {
         try {
             playerState.rawAudio = new Audio(state.file.path);
-        } catch (_) {}
+        } catch (_) { }
     }
 
     // Configure stem cards
-    ['speech', 'sfx', 'music'].forEach((stem) => {
-        const card = $(`compStemCard-${stem}`);
-        const exportedFile = state.exportedFiles.find((f) => f.component === stem);
-
-        if (!card) return;
-
-        if (exportedFile) {
-            card.classList.remove('hidden');
-
-            const sizeEstimate = fmtBytes((state.file && state.file.size) ? Math.round(state.file.size * 0.35) : 80 * 1024 * 1024);
-            const metaEl = $(`stemMeta-${stem}`);
-            if (metaEl) {
-                if (stem === 'speech') metaEl.textContent = `Vocal Isolation • 48 kHz / 24-bit WAV • ${sizeEstimate} • Demucs v4 HT`;
-                if (stem === 'sfx') metaEl.textContent = `Transients Preserved • 48 kHz / 24-bit WAV • ${sizeEstimate} • High-freq Boosted`;
-                if (stem === 'music') metaEl.textContent = `Harmonic Score • 48 kHz / 24-bit WAV • ${sizeEstimate} • Full Stereo Field`;
-            }
+    const mergedCard = $('compStemCard-merged');
+    if (isMergedExport) {
+        ['speech', 'sfx', 'music'].forEach((stem) => {
+            const card = $(`compStemCard-${stem}`);
+            if (card) card.classList.add('hidden');
+        });
+        if (mergedCard) {
+            mergedCard.classList.remove('hidden');
+            if ($('stemTitle-merged')) $('stemTitle-merged').textContent = `Bản Gộp: ${firstResult.plan.tag}`;
+            const sizeEstimate = fmtBytes((state.file && state.file.size) ? Math.round(state.file.size * 0.5) : 100 * 1024 * 1024);
+            if ($('stemMeta-merged')) $('stemMeta-merged').textContent = `Combined Stems • ${FORMAT_SPECS[settings.format] || 'PCM'} • ${sizeEstimate} • Demucs v4 HT`;
 
             let audioObj = null;
             try {
-                audioObj = new Audio(exportedFile.outputPath);
+                audioObj = new Audio(firstResult.outputPath);
                 audioObj.addEventListener('loadedmetadata', () => {
                     if (audioObj.duration && Number.isFinite(audioObj.duration)) {
                         playerState.duration = Math.max(playerState.duration, audioObj.duration);
                         if ($('masterTotalTime')) $('masterTotalTime').textContent = fmtTimecode(playerState.duration);
                     }
                 });
-            } catch (_) {}
+            } catch (_) { }
 
-            playerState.tracks[stem] = {
-                stem,
+            playerState.tracks.merged = {
+                stem: 'merged',
                 audio: audioObj,
-                outputPath: exportedFile.outputPath,
+                outputPath: firstResult.outputPath,
                 solo: false,
                 mute: false,
-                db: stem === 'sfx' ? 1.5 : (stem === 'music' ? -2.0 : 0),
+                db: 0,
             };
-        } else {
-            card.classList.add('hidden');
         }
-    });
+    } else {
+        if (mergedCard) mergedCard.classList.add('hidden');
+        ['speech', 'sfx', 'music'].forEach((stem) => {
+            const card = $(`compStemCard-${stem}`);
+            const exportedFile = state.exportedFiles.find((f) => (f.plan && f.plan.component === stem) || f.component === stem);
+
+            if (!card) return;
+
+            if (exportedFile) {
+                card.classList.remove('hidden');
+
+                const sizeEstimate = fmtBytes((state.file && state.file.size) ? Math.round(state.file.size * 0.35) : 80 * 1024 * 1024);
+                const metaEl = $(`stemMeta-${stem}`);
+                if (metaEl) {
+                    if (stem === 'speech') metaEl.textContent = `Vocal Isolation • 48 kHz / 24-bit WAV • ${sizeEstimate} • Demucs v4 HT`;
+                    if (stem === 'sfx') metaEl.textContent = `Transients Preserved • 48 kHz / 24-bit WAV • ${sizeEstimate} • High-freq Boosted`;
+                    if (stem === 'music') metaEl.textContent = `Harmonic Score • 48 kHz / 24-bit WAV • ${sizeEstimate} • Full Stereo Field`;
+                }
+
+                let audioObj = null;
+                try {
+                    audioObj = new Audio(exportedFile.outputPath);
+                    audioObj.addEventListener('loadedmetadata', () => {
+                        if (audioObj.duration && Number.isFinite(audioObj.duration)) {
+                            playerState.duration = Math.max(playerState.duration, audioObj.duration);
+                            if ($('masterTotalTime')) $('masterTotalTime').textContent = fmtTimecode(playerState.duration);
+                        }
+                    });
+                } catch (_) { }
+
+                playerState.tracks[stem] = {
+                    stem,
+                    audio: audioObj,
+                    outputPath: exportedFile.outputPath,
+                    solo: false,
+                    mute: false,
+                    db: stem === 'sfx' ? 1.5 : (stem === 'music' ? -2.0 : 0),
+                };
+            } else {
+                card.classList.add('hidden');
+            }
+        });
+    }
 
     updateTransportUI();
 }
@@ -1231,7 +1641,9 @@ api.onJobEvent((event) => {
     if (!state.running) return;
 
     const totalSteps = state.queue.length || 1;
-    const currentStem = state.queue[state.queueIndex];
+    const currentItem = state.queue[state.queueIndex];
+    const currentEntry = currentItem ? state.queueEntries.find((e) => e.id === currentItem.entryId) : null;
+    const phasePrefix = `BƯỚC ${state.queueIndex + 1}/${totalSteps}`;
 
     if (event.type === 'phase') {
         const text = PHASE_TEXT[event.phase] || 'Đang tiến hành tách âm…';
@@ -1244,18 +1656,24 @@ api.onJobEvent((event) => {
         setOverallStatus({
             text,
             percent: overallPercent,
-            phase: `PROCESSING • BƯỚC ${state.queueIndex + 1}/${totalSteps}`,
+            phase: phasePrefix,
         });
     } else if (event.type === 'progress') {
         const stemPercent = event.total ? (event.done / event.total) * 100 : 0;
+        state.lastStemPercent = stemPercent;
         const stepProgress = 0.1 + (stemPercent / 100) * 0.85;
         const overallPercent = ((state.queueIndex + stepProgress) / totalSteps) * 100;
 
+        if (currentEntry) {
+            const doneCount = currentEntry.outputs.length;
+            currentEntry.progress = Math.round(((doneCount + stemPercent / 100) / Math.max(1, currentEntry.totalStems)) * 100);
+        }
+
         setOverallStatus({
-            text: `Đang xử lý dải tần số: ${state.file.name}`,
+            text: `Đang xử lý dải tần số: ${state.file ? state.file.name : ''}`,
             eta: event.etaText ? `còn ${event.etaText}` : '',
             percent: overallPercent,
-            phase: `PROCESSING • BƯỚC ${state.queueIndex + 1}/${totalSteps}`,
+            phase: phasePrefix,
         });
 
         if ($('progressFramesInfo') && event.total) {
@@ -1263,27 +1681,121 @@ api.onJobEvent((event) => {
             $('progressFramesInfo').textContent = `(Đã xong ${mbDone} MB / Frame ${event.done * 100})`;
         }
 
-        updateStemBreakdown(currentStem, stemPercent);
+        updateStemBreakdown();
     } else if (event.type === 'done') {
+        state.skipCurrentFile = false;
         state.exportedFiles.push(event.result);
+        countFinishedMedia(state.file);
         state.lastResult = event.result;
-        updateStemBreakdown(currentStem, 100, true);
+        if (currentEntry) {
+            currentEntry.outputs.push(event.result);
+            if (currentEntry.outputs.length >= currentEntry.totalStems) {
+                currentEntry.status = 'done';
+                currentEntry.progress = 100;
+                // Whole file finished (all its stems): blink the taskbar button if the app is in the background.
+                if (settings.flashOnDone !== false && api.flash) api.flash();
+            } else {
+                currentEntry.progress = Math.round((currentEntry.outputs.length / currentEntry.totalStems) * 100);
+            }
+        }
+        updateStemBreakdown();
 
-        // Move to next queued stem
+        // Move to next queued job
         state.queueIndex++;
         processNextInQueue();
     } else if (event.type === 'error') {
+        if (event.cancelled && state.skipCurrentFile) {
+            state.skipCurrentFile = false;
+            const skippedEntryId = currentItem ? currentItem.entryId : -1;
+            if (currentEntry) {
+                currentEntry.status = 'skipped';
+                currentEntry.progress = 0;
+            }
+            while (state.queueIndex < state.queue.length && state.queue[state.queueIndex].entryId === skippedEntryId) {
+                state.queueIndex++;
+            }
+            updateStemBreakdown();
+            processNextInQueue();
+            return;
+        }
         finishRun();
-        setOverallStatus({ visible: false });
-        showError(event.cancelled ? 'Đã huỷ tác vụ tách âm.' : `Lỗi tách âm: ${event.error}`);
+
+        if (event.cancelled) {
+            // Mark running entry as stopped and restore unfinished files to source list
+            state.queueEntries.forEach((e) => {
+                if (e.status === 'running') {
+                    e.status = 'stopped';
+                    e.progress = 0;
+                }
+                if (e.status === 'stopped' || e.status === 'pending') {
+                    if (!state.files.some((sf) => sf.path === e.file.path)) {
+                        state.files.push(e.file);
+                    }
+                }
+            });
+            renderFileQueue();
+            const stoppedPercent = totalSteps > 0 ? Math.round((state.queueIndex / totalSteps) * 100) : 0;
+            setOverallStatus({
+                title: 'Đã dừng tách âm',
+                text: 'Các file chưa hoàn tất đã được giữ lại để bạn chọn tách lại.',
+                phase: 'ĐÃ DỪNG',
+                eta: '',
+                percent: stoppedPercent,
+                visible: true,
+            });
+            updateStemBreakdown();
+        } else {
+            setOverallStatus({ visible: false });
+            showError(`Lỗi tách âm: ${event.error}`);
+        }
         refreshCacheInfo().then(render);
     }
 });
 
+// Queue Header Clear Buttons
+if ($('btnClearDoneQueue')) {
+    $('btnClearDoneQueue').addEventListener('click', () => {
+        state.queueEntries = state.queueEntries.filter((e) => e.status === 'running' || e.status === 'pending');
+        if (state.queueEntries.length === 0 && !state.running) {
+            setOverallStatus({ visible: false });
+            if ($('result')) $('result').classList.add('hidden');
+        } else {
+            updateStemBreakdown();
+        }
+    });
+}
+
+if ($('btnClearAllQueue')) {
+    $('btnClearAllQueue').addEventListener('click', () => {
+        if (state.running) {
+            state.queueEntries = state.queueEntries.filter((e) => e.status === 'running');
+            state.queue = state.queue.filter((_, qIdx) => qIdx <= state.queueIndex);
+            updateStemBreakdown();
+        } else {
+            state.queueEntries = [];
+            state.exportedFiles = [];
+            setOverallStatus({ visible: false });
+            if ($('result')) $('result').classList.add('hidden');
+        }
+    });
+}
+
+// Enqueue button in dropzone (visible while running)
+if ($('btnEnqueueFiles')) {
+    $('btnEnqueueFiles').addEventListener('click', (e) => {
+        e.stopPropagation();
+        enqueueSourceFiles();
+    });
+}
+
 // Primary CTA Button Click
 if ($('start')) {
     $('start').addEventListener('click', () => {
-        startJobQueue();
+        if (state.running) {
+            enqueueSourceFiles();
+        } else {
+            startJobQueue();
+        }
     });
 }
 
@@ -1291,8 +1803,7 @@ if ($('start')) {
 if ($('cancel')) {
     $('cancel').addEventListener('click', async () => {
         $('cancel').disabled = true;
-        setOverallStatus({ text: 'Đang huỷ tiến trình…' });
-        state.queue = [];
+        setOverallStatus({ text: 'Đang dừng tiến trình…' });
         await api.cancel();
     });
 }
@@ -1314,6 +1825,33 @@ if ($('btnPause')) {
         alert('Chức năng Tạm dừng đang được hoàn thiện. Vui lòng sử dụng "Hủy tách" nếu muốn dừng tiến trình.');
     });
 }
+
+// Settings Popup Modal Controls
+function setSettingsModalOpen(open) {
+    const modal = $('settingsModal');
+    if (!modal) return;
+    modal.classList.toggle('hidden', !open);
+}
+
+if ($('btnOpenSettings')) {
+    $('btnOpenSettings').addEventListener('click', () => setSettingsModalOpen(true));
+}
+if ($('btnCloseSettings')) {
+    $('btnCloseSettings').addEventListener('click', () => setSettingsModalOpen(false));
+}
+if ($('btnDoneSettings')) {
+    $('btnDoneSettings').addEventListener('click', () => setSettingsModalOpen(false));
+}
+if ($('settingsModal')) {
+    $('settingsModal').addEventListener('click', (e) => {
+        if (e.target === $('settingsModal')) setSettingsModalOpen(false);
+    });
+}
+window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && $('settingsModal') && !$('settingsModal').classList.contains('hidden')) {
+        setSettingsModalOpen(false);
+    }
+});
 
 // ---- First Run: Model Download & Import Logic ----
 const setup = { busy: false };
@@ -1403,6 +1941,95 @@ if ($('modelImport')) {
     });
 }
 
+// ---- PyTorch CUDA On-Demand Download & Setup ----
+function setPyTorchBusy(busy) {
+    if ($('btnInstallPyTorch')) $('btnInstallPyTorch').classList.toggle('hidden', busy);
+    if ($('btnPickPyTorch')) $('btnPickPyTorch').disabled = busy;
+    if ($('btnCancelPyTorch')) {
+        $('btnCancelPyTorch').classList.toggle('hidden', !busy);
+        $('btnCancelPyTorch').disabled = false;
+    }
+    if ($('pytorchProgress')) $('pytorchProgress').classList.toggle('hidden', !busy);
+}
+
+function setPyTorchError(msg) {
+    const el = $('pytorchError');
+    if (!el) return;
+    el.textContent = msg || '';
+    el.classList.toggle('hidden', !msg);
+}
+
+if (api && api.onPyTorchProgress) {
+    api.onPyTorchProgress(({ percent, text }) => {
+        const pct = Math.max(0, Math.min(100, Math.round(percent || 0)));
+        if ($('pytorchFill')) $('pytorchFill').style.width = `${pct}%`;
+        if ($('pytorchProgressPct')) $('pytorchProgressPct').textContent = `${pct}%`;
+        if ($('pytorchProgressText') && text) $('pytorchProgressText').textContent = text;
+    });
+}
+
+if ($('btnInstallPyTorch')) {
+    $('btnInstallPyTorch').addEventListener('click', async () => {
+        setPyTorchError('');
+        setPyTorchBusy(true);
+        if ($('pytorchFill')) $('pytorchFill').style.width = '2%';
+        if ($('pytorchProgressPct')) $('pytorchProgressPct').textContent = '2%';
+        if ($('pytorchProgressText')) $('pytorchProgressText').textContent = 'Đang bắt đầu tải PyTorch CUDA…';
+        const res = await api.installPyTorch();
+        setPyTorchBusy(false);
+        if (res.ok) {
+            await refreshCacheInfo();
+            render();
+        } else {
+            setPyTorchError(res.error || 'Lỗi cài đặt PyTorch CUDA.');
+        }
+    });
+}
+
+if ($('btnCancelPyTorch')) {
+    $('btnCancelPyTorch').addEventListener('click', () => {
+        $('btnCancelPyTorch').disabled = true;
+        api.cancelPyTorchInstall();
+    });
+}
+
+if ($('btnPickPyTorch')) {
+    $('btnPickPyTorch').addEventListener('click', async () => {
+        setPyTorchError('');
+        $('btnPickPyTorch').disabled = true;
+        const res = await api.pickPyTorchPython();
+        $('btnPickPyTorch').disabled = false;
+        if (res.ok) {
+            await refreshCacheInfo();
+            render();
+        } else if (res.hasTorchCuda) {
+            await refreshCacheInfo();
+            render();
+            setPyTorchError(res.error || 'Thiếu onnxruntime-gpu / numpy.');
+        } else if (!res.canceled) {
+            setPyTorchError(res.error || 'File python.exe không có PyTorch CUDA.');
+        }
+    });
+}
+
+// Theme Toggle (Dark / Light)
+function applyTheme(theme) {
+    const mode = theme === 'light' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', mode);
+    document.documentElement.classList.toggle('dark', mode === 'dark');
+    document.documentElement.classList.toggle('light', mode === 'light');
+    if ($('themeIconSun')) $('themeIconSun').classList.toggle('hidden', mode !== 'light');
+    if ($('themeIconMoon')) $('themeIconMoon').classList.toggle('hidden', mode === 'light');
+}
+
+if ($('themeToggle')) {
+    $('themeToggle').addEventListener('click', () => {
+        settings.theme = settings.theme === 'light' ? 'dark' : 'light';
+        saveSettings();
+        applyTheme(settings.theme);
+    });
+}
+
 // Window Chrome Controls
 if ($('winMin')) {
     $('winMin').addEventListener('click', () => {
@@ -1422,11 +2049,12 @@ if ($('winClose')) {
 
 // ---- Initialization on Page Load ----
 (async () => {
+    applyTheme(settings.theme);
     initStemSelection();
     initCompletionDashboard();
     await refreshCacheInfo();
     const info = state.info;
-    if ($('version')) $('version').textContent = info ? `v${info.version} Pro` : 'v1.2.0 Pro';
+    if ($('version')) $('version').textContent = info ? `v${info.version} Pro` : 'v1.4.0 Pro';
     if (info && $('modelSize')) $('modelSize').textContent = `khoảng ${fmtBytes(info.modelDownloadSize)}`;
     if (info && !info.ffmpegOk) showError('Thiếu ffmpeg đi kèm ứng dụng — hãy cài đặt lại ứng dụng.');
     showSetup(Boolean(info && info.models && !info.models.demucs));

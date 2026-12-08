@@ -1,7 +1,7 @@
 {
   "name": "tach-am",
   "productName": "TachAm",
-  "version": "1.0.0",
+  "version": "1.4.0",
   "description": "Tách lời nói, nhạc nền hoặc ASMR / SFX từ video và audio (Demucs DnR, ONNX Runtime).",
   "main": "main.js",
   "private": true,
@@ -40,12 +40,14 @@
       "!node_modules/onnxruntime-node/bin/napi-v6/win32/arm64/**/*"
     ],
     "asarUnpack": [
-      "node_modules/onnxruntime-node/**/*"
+      "node_modules/onnxruntime-node/**/*",
+      "core/pytorch-worker.py"
     ],
     "extraResources": [
       { "from": "resources/ffmpeg", "to": "ffmpeg", "filter": ["*.exe", "*.dll", "LICENSE*"] }
     ],
     "win": {
+      "icon": "build/icon.ico",
       "target": [
         { "target": "nsis", "arch": ["x64"] },
         { "target": "portable", "arch": ["x64"] }

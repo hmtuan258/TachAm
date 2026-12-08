@@ -120,6 +120,7 @@ async function separateKimRawStereoFile({ inputRawPath, outputRawPaths, runCore,
     const numSamples = Math.floor(fs.statSync(inputRawPath).size / 8);
     if (numSamples <= 0) throw new Error('Stem separation: empty audio.');
     const total = kimChunkCount(numSamples);
+    if (onProgress) onProgress(0, total); // model loaded: UI leaves "loading", ETA starts here
     const inFd = fs.openSync(inputRawPath, 'r');
     const speechFd = fs.openSync(outputRawPaths.speech, 'w');
     const restFd = fs.openSync(outputRawPaths.rest, 'w');
