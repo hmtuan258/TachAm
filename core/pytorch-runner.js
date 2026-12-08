@@ -65,7 +65,18 @@ function createByteQueue() {
     };
 }
 
-const toFloat32 = (buf) => new Float32Array(buf.buffer, buf.byteOffset, buf.byteLength / 4);
+/**
+ * Python cannot read inside app.asar: the packaged build unpacks the worker script to
+ * app.asar.unpacked (package.json asarUnpack), so point there. Works with \ and / separators.
+ */
+function workerScriptPath(dir = __dirname) {
+    const parts = path.join(dir, 'pytorch-worker.py').split(/[\\/]/);
+    const i = parts.indexOf('app.asar');
+    if (i !== -1) parts[i] = 'app.asar.unpacked';
+    return parts.join(path.sep);
+}
+
+const toFloat32 =(buf) => new Float32Array(buf.buffer, buf.byteOffset, buf.byteLength / 4);
 
 function createPyTorchDnrRunner(modelPath, { pythonPath, log = () => {} } = {}) {
     if (!pythonPath) {
@@ -73,7 +84,7 @@ function createPyTorchDnrRunner(modelPath, { pythonPath, log = () => {} } = {}) 
     }
 
     return new Promise((resolve, reject) => {
-        const workerScript = path.join(__dirname, 'pytorch-worker.py').replace(/app\.asar([\/])/, 'app.asar.unpacked$1');
+        const workerScript = workerScriptPath();
         const child = spawn(pythonPath, [workerScript, modelPath], {
             windowsHide: true,
             stdio: ['pipe', 'pipe', 'pipe'],
@@ -156,4 +167,4 @@ function createPyTorchDnrRunner(modelPath, { pythonPath, log = () => {} } = {}) 
     });
 }
 
-module.exports = { createPyTorchDnrRunner, createByteQueue };
+module.exports = { createPyTorchDnrRunner, createByteQueue, workerScriptPath };
